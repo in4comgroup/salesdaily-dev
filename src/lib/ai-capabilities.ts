@@ -60,4 +60,5 @@ export const AI_MODEL_TYPE_LABELS: Record<string, string> = {
   realtime: "Реального времени",
   reranking: "Ранжирование",
   evaluation: "Оценка",
+  unknown: "Не определён",
 }

@@ -26,6 +26,44 @@ afterEach(() => {
 })
 
 describe("Yandex AI Studio adapter", () => {
+  it("imports every provider model and preserves the pilot's registry ID", async () => {
+    vi.stubEnv("YANDEX_AI_API_KEY", "test-key")
+    vi.stubEnv("YANDEX_AI_FOLDER_ID", "test-folder")
+    const pilot = { id: "gpt://test-folder/yandexgpt-5.1", owned_by: "Yandex" }
+    const text = { id: "gpt://test-folder/aliceai-llm/latest", owned_by: "Yandex" }
+    const embedding = { id: "emb://test-folder/text-embeddings/latest@version" }
+    const other = { id: "other://test-folder/new-model" }
+    const fetch = vi.fn(async (url: string, init: RequestInit) => {
+      expect(url).toBe("https://ai.api.cloud.yandex.net/v1/models")
+      const headers = new Headers(init.headers)
+      expect(headers.get("authorization")).toBe("Api-Key test-key")
+      expect(headers.get("x-project")).toBe("test-folder")
+      return Response.json({ object: "list", data: [pilot, text, embedding, other] })
+    })
+    vi.stubGlobal("fetch", fetch)
+
+    const models = await yandexAiStudioAdapter.listCatalog!(gateway)
+
+    expect(models).toEqual([
+      expect.objectContaining({ modelId: "yandex/yandexgpt-5.1", structuredOutput: true, raw: pilot }),
+      { modelId: text.id, name: "aliceai-llm/latest", type: "language", raw: text },
+      { modelId: embedding.id, name: "text-embeddings/latest@version", type: "embedding", raw: embedding },
+      { modelId: other.id, name: "new-model", type: "unknown", raw: other },
+    ])
+  })
+
+  it("fails catalog sync on HTTP errors or malformed responses", async () => {
+    vi.stubEnv("YANDEX_AI_API_KEY", "test-key")
+    vi.stubEnv("YANDEX_AI_FOLDER_ID", "test-folder")
+    const fetch = vi.fn()
+      .mockResolvedValueOnce(new Response(null, { status: 403 }))
+      .mockResolvedValueOnce(Response.json({ data: [{ id: "valid" }, { id: null }] }))
+    vi.stubGlobal("fetch", fetch)
+
+    await expect(yandexAiStudioAdapter.listCatalog!(gateway)).rejects.toThrow("HTTP 403")
+    await expect(yandexAiStudioAdapter.listCatalog!(gateway)).rejects.toThrow("invalid model list")
+  })
+
   it("sends a structured text request and reports its usage and registry model", async () => {
     vi.stubEnv("YANDEX_AI_API_KEY", "test-key")
     vi.stubEnv("YANDEX_AI_FOLDER_ID", "test-folder")
@@ -59,9 +97,9 @@ describe("Yandex AI Studio adapter", () => {
     })
     vi.stubGlobal("fetch", fetch)
 
-    const [catalogModel] = await yandexAiStudioAdapter.listCatalog!(gateway)
+    const modelId = "yandex/yandexgpt-5.1"
     const result = await generateText({
-      model: yandexAiStudioAdapter.languageModel(catalogModel.modelId, gateway),
+      model: yandexAiStudioAdapter.languageModel(modelId, gateway),
       prompt: "Two bottles",
       output: Output.object({ schema: z.object({ quantity: z.number() }) }),
       providerOptions: yandexAiStudioAdapter.callOptions({
@@ -80,7 +118,7 @@ describe("Yandex AI Studio adapter", () => {
     expect(yandexAiStudioAdapter.readResult(result, gateway)).toMatchObject({
       responseId: "completion-id",
       responseIds: ["completion-id"],
-      responseModel: catalogModel.modelId,
+      responseModel: modelId,
       providerName: "yandex",
     })
   })

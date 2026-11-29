@@ -544,7 +544,7 @@ export function AdminAiModels() {
   const [types, setTypes] = useState<{ value: string; count: number }[]>([])
   const [vendorOptions, setVendorOptions] = useState<{ value: string; count: number }[]>([])
 
-  const [type, setType] = useState<string>("language")
+  const [typeFilter, setType] = useState<string | null>(null)
   const [vendors, setVendors] = useState<string[]>([])
   const [caps, setCaps] = useState<string[]>([])
   const [search, setSearch] = useState("")
@@ -563,6 +563,7 @@ export function AdminAiModels() {
   const [openModel, setOpenModel] = useState<string | null>(null)
 
   const gateway = gateways.find((g) => g.id === gatewayId) ?? null
+  const type = typeFilter ?? (gateway?.adapter === "yandex-ai-studio" ? ALL_TYPES : "language")
   // Ignore responses of superseded requests (fast filter changes).
   const requestSeq = useRef(0)
 
@@ -707,7 +708,14 @@ export function AdminAiModels() {
       <div className="flex flex-col gap-3">
         {/* White toolbar (src/app/AGENTS.md § "White toolbar convention") */}
         <div className="flex flex-wrap items-center gap-2 rounded-xl border bg-card p-3">
-          <Select value={gatewayId ?? undefined} onValueChange={setGatewayId}>
+          <Select value={gatewayId ?? undefined} onValueChange={(id) => {
+            setGatewayId(id)
+            setType(null)
+            setVendors([])
+            setCaps([])
+            setSearch("")
+            setQ("")
+          }}>
             <SelectTrigger size="sm" className="w-52" aria-label="Провайдер шлюза">
               <SelectValue placeholder="Провайдер шлюза" />
             </SelectTrigger>
