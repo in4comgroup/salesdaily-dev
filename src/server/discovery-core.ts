@@ -1262,7 +1262,7 @@ export async function previewDiscoveryForOrg(
   }
 }
 
-// ── applyDiscovery — sequential apply (Neon HTTP has no transactions) ──
+// ── applyDiscovery — sequential apply ──
 
 /**
  * Who writes the rows of one apply: `userId` = creator (`client.user_id` /

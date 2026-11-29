@@ -136,7 +136,7 @@ export type SalesAnalytics = {
   topProducts: ProductRow[]
 }
 
-// neon-http's db.execute resolves to `{ rows }`; normalise either shape.
+// node-postgres db.execute resolves to `{ rows }`; normalise either shape.
 export async function execRows<T>(query: SQL): Promise<T[]> {
   const res = (await db.execute(query)) as unknown as { rows?: T[] } | T[]
   return (Array.isArray(res) ? res : (res.rows ?? [])) as T[]

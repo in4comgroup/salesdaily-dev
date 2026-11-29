@@ -167,25 +167,17 @@ export async function loadTopicLinksForSource(orgId: string, sourceId: string): 
 export async function deleteTopicsForTeardown(orgId: string, plan: TopicTeardownPlan): Promise<number> {
   let deleted = 0
   for (const ids of chunks(plan.deleteTopicIds)) {
-    const gone = await db.batch(
-      asBatch([
-        db
-          .delete(topic)
-          .where(
-            and(
-              eq(topic.organizationId, orgId),
-              eq(topic.status, "merged"),
-              inArray(topic.mergedIntoTopicId, ids),
-            ),
-          )
-          .returning({ id: topic.id }),
-        db
-          .delete(topic)
-          .where(and(eq(topic.organizationId, orgId), inArray(topic.id, ids)))
-          .returning({ id: topic.id }),
-      ]),
-    )
-    for (const r of gone as unknown as { id: string }[][]) deleted += r.length
+    deleted += await db.transaction(async (tx) => {
+      const merged = await tx.delete(topic).where(and(
+        eq(topic.organizationId, orgId),
+        eq(topic.status, "merged"),
+        inArray(topic.mergedIntoTopicId, ids),
+      )).returning({ id: topic.id })
+      const removed = await tx.delete(topic)
+        .where(and(eq(topic.organizationId, orgId), inArray(topic.id, ids)))
+        .returning({ id: topic.id })
+      return merged.length + removed.length
+    })
   }
   for (const ids of chunks(plan.resetItemIds)) {
     await db

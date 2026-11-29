@@ -167,7 +167,7 @@ function mapRawRows(rows: RawProductRow[]): ListProductsResult {
   }
 }
 
-// neon-http's db.execute resolves to `{ rows }`; normalise either shape.
+// node-postgres db.execute resolves to `{ rows }`; normalise either shape.
 async function execRows(query: SQL): Promise<RawProductRow[]> {
   const res = (await db.execute(query)) as unknown as
     | { rows?: RawProductRow[] }

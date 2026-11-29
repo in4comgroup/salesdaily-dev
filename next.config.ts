@@ -2,6 +2,10 @@ import type { NextConfig } from "next"
 import { withWorkflow } from "workflow/next"
 
 const nextConfig: NextConfig = {
+  output: "standalone",
+  outputFileTracingIncludes: {
+    "/**/*": ["./node_modules/.pnpm/temporal-polyfill@*/node_modules/temporal-polyfill/**"],
+  },
   devIndicators: false,
   // Node-only packages that must NOT be bundled — they pull in native/CJS
   // internals (e.g. imapflow uses BigInt + node streams) that break when

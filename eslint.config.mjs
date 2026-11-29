@@ -39,7 +39,7 @@ const STORAGE_SDK = {
   message: "Object storage goes through @/server/storage (AWS SDK only in src/server/storage/s3).",
 };
 const DB_ACCESS = {
-  group: ["@/db/*", "**/db/drizzle", "**/db/schema", "drizzle-orm", "drizzle-orm/*", "@neondatabase/*"],
+  group: ["@/db/*", "**/db/drizzle", "**/db/schema", "drizzle-orm", "drizzle-orm/*", "pg", "pg/*", "@neondatabase/*"],
   allowTypeImports: true,
   message:
     "No DB access outside src/server: put the query in a src/server module (import \"server-only\") and call it. `import type` is fine.",
@@ -52,7 +52,7 @@ const MODEL_ID_LITERAL = {
 };
 const STORAGE_ENV = {
   selector:
-    "MemberExpression[object.object.name='process'][object.property.name='env'][property.name=/^(R2|STORAGE)_/]",
+    "MemberExpression[object.object.name='process'][object.property.name='env'][property.name=/^S3_/]",
   message: "Storage env vars are read only by src/server/storage/providers/*.",
 };
 

@@ -61,8 +61,7 @@ import { daysAgo, POOL_LOOKBACK_DAYS, type ItemResolution } from "./resolver"
 // Org-explicit, session-free, `server-only` (root AGENTS.md rule 5): the
 // caller (route, phase, integration) checks access.
 //
-// Writes are one `db.batch` per change set (neon-http has no interactive
-// transactions; a batch is one transaction).
+// Writes are one `db.batch` per change set (one PostgreSQL transaction).
 
 type BatchOps = Parameters<typeof db.batch>[0]
 const LIVE: TopicStatus[] = [...TOPIC_LIVE_STATUSES]

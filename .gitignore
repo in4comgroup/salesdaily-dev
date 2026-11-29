@@ -63,7 +63,8 @@ stale-ui-updates.md
 /.swc
 
 # scripts
-/scripts
+/scripts/*
+!/scripts/migrations/
 /data_migration
 
 # data imports

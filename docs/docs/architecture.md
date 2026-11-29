@@ -10,8 +10,8 @@
 | Styling / UI | Tailwind CSS v4, shadcn/ui (New York), Radix UI, lucide-react, motion | Light and dark theme via next-themes. |
 | Forms | React Hook Form + Zod 4 | |
 | Auth | better-auth 1.5 | Email OTP only; plugins `emailOTP`, `organization`, `admin`, `apiKey`, `nextCookies`. |
-| Database | Neon Postgres (serverless HTTP driver) + Drizzle ORM 0.45 | Schema in `src/db/schema.ts`, client in `src/db/drizzle.ts`. No transactions on the HTTP driver. |
-| Object storage | S3-compatible via `@aws-sdk/client-s3`, Cloudflare R2 today | Parsed Markdown, original document files and user avatars. Provider-neutral layer `src/server/storage` (generic S3 core + provider registry, `STORAGE_PROVIDER`); spec `docs/specs/s3-r2/`. |
+| Database | PostgreSQL (node-postgres pool) + Drizzle ORM 0.45 | Schema in `src/db/schema.ts`, client in `src/db/drizzle.ts`. Grouped writes run in one transaction. |
+| Object storage | S3-compatible via `@aws-sdk/client-s3`, h3llo S3 | Parsed Markdown, original document files and user avatars. Provider-neutral layer `src/server/storage` (path-style S3 client); spec `docs/specs/s3-r2/`. |
 | LLM | Vercel AI SDK v7 (`ai` 7, `@ai-sdk/react` 4) through the Vercel AI Gateway | Only through the AI layer `src/server/ai` (`aiGenerateText` / `aiStreamText` with a process key). Model per process is chosen on `/settings` «Процессы ИИ» (defaults: Gemini 2.5 Flash for parsing, Gemini 3.1 Flash Lite elsewhere). Every call is recorded with tokens and exact cost (`ai_usage_event`). Daily AI budget and monthly AI limit per org: background processes stop; interactive processes, and calls marked `interactive` (a person waits for them, e.g. a chat file parsed at send), pass the daily budget gate. Spec `docs/specs/models/`. |
 | AI UI | ai-elements (7 copied components), streamdown 2.7 (+ code / math / CJK / mermaid plugins), json-render 0.22 (`@json-render/*`) | Chat rendering and structured AI output. |
 | Background jobs | Vercel Workflow SDK (`workflow` ≥ 4.8) + Vercel Cron | Daily workflow: AI model catalog sync + usage cost check + AI chat segments → source items + AI chat retention + Telegram row retention, then source sync → parse → upload. Topics workflow (`runTopicsPipeline`) and notification checks route (no workflow, `runNotificationChecks`): hourly by design (needs Vercel Pro); on the test deployment (Vercel Hobby, since 2026-11-18) once a day — see "Background pipeline". |
@@ -177,8 +177,8 @@ enrichment has no UI button since 2026-11-21 and is not scheduled.
 
 | Service | Used for | Code |
 | --- | --- | --- |
-| Neon Postgres | Main database | `src/db/drizzle.ts` (adds `Connection: close` to every request for resilience) |
-| Object storage — Cloudflare R2 today (provider-neutral layer, spec `docs/specs/s3-r2/`) | Parsed Markdown (`org_<orgId>/source_<sourceId>/item_<itemId>.md`), original document files incl. AI chat uploads (`org_<orgId>/files/<itemId>/<name>`), avatars (`avatars/user_<id>`) | `src/server/storage`, `src/server/upload-source-item.ts` |
+| PostgreSQL | Main database | `src/db/drizzle.ts` (one connection pool per process) |
+| Object storage — h3llo S3 (provider-neutral layer, spec `docs/specs/s3-r2/`) | Parsed Markdown (`org_<orgId>/source_<sourceId>/item_<itemId>.md`), original document files incl. AI chat uploads (`org_<orgId>/files/<itemId>/<name>`), avatars (`avatars/user_<id>`) | `src/server/storage`, `src/server/upload-source-item.ts` |
 | Vercel AI Gateway | All LLM calls (parsing, topics and cards, deal state, chat incl. draft cards and chat files, analytics assistant, web lookup and enrichment) | Only through `src/server/ai/runtime.ts` (process key → model from `/settings` «Процессы ИИ» or the code default in `src/server/ai/processes.ts`); Vercel specifics in `src/server/ai/gateways/vercel-ai-gateway/`. ESLint enforces the boundary |
 | Nylas | Email source (read) and system email (send) | `src/lib/nylas.ts`, `src/server/sync/nylas.ts`, `src/lib/email.ts` |
 | IMAP servers | Email source without Nylas | `src/lib/imap.ts`, `src/server/sync/imap.ts`, `src/server/parsers/imap.ts` |
@@ -207,9 +207,9 @@ flowchart TB
   API --> SRV
   API --> WF
   WF --> SRV
-  SRV --> DB[(Neon Postgres)]
+  SRV --> DB[(PostgreSQL)]
   AUTH --> DB
-  SRV --> R2[(Cloudflare R2)]
+  SRV --> S3[(h3llo S3)]
   SRV --> GW[Vercel AI Gateway<br/>Gemini / GPT / Claude]
   SRV --> EXT[Nylas, IMAP, Google APIs, Telegram]
   TG[Telegram] -->|webhook| API

@@ -34,7 +34,7 @@ export type UploadResult =
     }
 
 // Upload a parsed source_item's markdown to object storage
-// (@/server/storage — provider-neutral, Cloudflare R2 today) and stamp the
+// (@/server/storage — S3-compatible storage) and stamp the
 // upload-side
 // columns on the row. Single source of truth for the upload step — used
 // by both the manual `/api/sources/r2/save` route and the daily pipeline.

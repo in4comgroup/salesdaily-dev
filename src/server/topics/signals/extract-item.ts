@@ -46,7 +46,7 @@ import {
 // tasks 5–7): gates → `topics.signal_extraction` → post-processing →
 // storage. Org-explicit, session-free (cron-safe); the caller checks access.
 //
-// Storage is one `db.batch` (neon-http has no interactive transactions):
+// Storage is one `db.batch` (one PostgreSQL transaction):
 // delete the item's old instances + subjects, insert the new ones, stamp the
 // item. Re-running an item therefore replaces its result (idempotent).
 // A stored score is never re-scored when weights change; only a re-run

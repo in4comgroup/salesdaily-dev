@@ -1,11 +1,14 @@
 # Operations
 
+For the Kubernetes dev image, GitHub Actions release and database replacement, see the [cluster deployment runbook](../deploy/README.md).
+
+
 [Back to index](./README.md)
 
 ## Local setup
 
 Prerequisites: Node.js (version with native `fetch`; the scripts pass
-`--dns-result-order=ipv4first`), pnpm, access to a Neon database, an R2 bucket,
+`--dns-result-order=ipv4first`), pnpm, access to a PostgreSQL database, an S3 bucket,
 and a Vercel AI Gateway key.
 
 1. Clone `https://github.com/in4comgroup/crm-v2` (branch "design").
@@ -47,7 +50,8 @@ Names only. Values live in `.env` locally and in Vercel project settings.
 
 | Variable | Meaning |
 | --- | --- |
-| `DATABASE_URL` | Neon Postgres connection string (app and `drizzle.config.ts`) |
+| `DATABASE_POOL_MAX` | Maximum connections per application process (default 10) |
+| `DATABASE_URL` | PostgreSQL TCP connection string (app and `drizzle.config.ts`). Set TLS verification and CA for the target host |
 | `BETTER_AUTH_SECRET` | better-auth signing secret (read by better-auth itself) |
 | `BETTER_AUTH_URL` | Public origin of the app for better-auth |
 | `NEXT_PUBLIC_APP_URL` | Public origin: invitation links, guest order links, Telegram webhook URL, client auth base URL. Baked into the client bundle at build. |
@@ -70,13 +74,9 @@ Names only. Values live in `.env` locally and in Vercel project settings.
 
 | Variable | Meaning |
 | --- | --- |
-| `STORAGE_PROVIDER` | Optional. Object storage provider key; default `cloudflare-r2` (the only one today) |
-| `R2_ACCOUNT_ID` | Cloudflare account id (used to build the endpoint if `R2_ENDPOINT` / `R2_PUBLIC_URL` are empty) |
-| `R2_ENDPOINT` | Optional preferred name for the S3 endpoint (wins over `R2_PUBLIC_URL`) |
-| `R2_JURISDICTION` | Optional `eu` / `fedramp` for a jurisdictional bucket when the endpoint is built from the account id |
-| `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY` | R2 S3 API credentials |
-| `R2_BUCKET_NAME` | Bucket name — `business-os-2` |
-| `R2_PUBLIC_URL` | S3 **endpoint** of the account, e.g. `https://<account>.r2.cloudflarestorage.com` or the `.eu.` form. **Without the bucket name in the path.** |
+| `S3_ENDPOINT`, `S3_BUCKET` | S3 service endpoint and bucket name |
+| `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | S3 credentials |
+| `S3_REGION` | Optional signing region, default `us-east-1` |
 | `CREDENTIALS_ENCRYPTION_KEY` | Base64 of 32 random bytes; AES-256-GCM key for `source.credentials_ref` |
 
 ### Scheduling and integrations
@@ -207,23 +207,16 @@ are not needed to build a DB.
   creates default sources from `source_template` rows; with no templates the
   new org gets no sources (the error is logged, not raised).
 
-## Object storage (Cloudflare R2)
+## Object storage (S3)
 
-- Provider-neutral layer `src/server/storage` (spec `docs/specs/s3-r2/`); the
-  active provider is `STORAGE_PROVIDER` (default `cloudflare-r2`). Lazy: the app
-  starts without storage configured and fails only when storage is used.
-- Bucket: `business-os-2`. R2 env: `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`,
-  `R2_BUCKET_NAME`, and the endpoint — `R2_ENDPOINT`, or the legacy
-  `R2_PUBLIC_URL`, or built from `R2_ACCOUNT_ID` (+ optional `R2_JURISDICTION`
-  `eu` / `fedramp`).
-- `R2_PUBLIC_URL` is the S3 endpoint of the account, not a public bucket URL and
-  not `<endpoint>/<bucket>`. The bucket name comes from `R2_BUCKET_NAME`.
+The application reads S3 configuration on first use. Set the service endpoint without the bucket name. Requests use path-style addressing.
+
 - Keys: parsed Markdown `org_<orgId>/source_<sourceId>/item_<itemId>.md`;
   original document files `org_<orgId>/files/<itemId>/<name>` (≤ 50 MB; mail,
   Google Chat, Telegram attachments, Drive, uploads); avatars
   `avatars/user_<userId>`.
 - After a successful upload the Markdown is removed from
-  `source_item.parsed_markdown`; R2 becomes the only copy. Losing the bucket
+  `source_item.parsed_markdown`; S3 becomes the only copy. Losing the bucket
   loses parsed content (items can be re-parsed only where raw data is still at
   the provider or a stored original exists — drop-off and AI chat files; not
   for AI chat segments or WhatsApp items).

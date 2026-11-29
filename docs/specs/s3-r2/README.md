@@ -3,22 +3,7 @@
 Generic, provider-neutral object storage for the files the app keeps outside
 the database (parsed-source markdown, user avatars; since 2026-11-15 the
 original document files, since 2026-11-16 the AI chat uploads — see
-[01-architecture.md](01-architecture.md) §7 for the key layout). Cloudflare R2 is today's
-only provider, plugged in through a provider registry, so another
-S3-compatible service (AWS S3, Backblaze B2, Wasabi, MinIO, Google Cloud
-Storage interop, …) can be added without touching business code.
-
-Status: **Phase 1 implemented** (2026-11-13): generic S3 core, provider
-registry with `cloudflare-r2`, business API, lint boundary, vendor names
-removed from the UI. Phase 2 (rename of the legacy `r2` DB columns / routes)
-is planned, not started — do it together with the second provider.
-
-## Requirement (from the product owner)
-
-Generalize the storage code so that the standard S3-compatible part is
-generic and vendor details are served by vendor-specific logic. Make the
-current Cloudflare R2 setup one of the providers in a registry. Do not add a
-new provider now.
+[01-architecture.md](01-architecture.md) §7 for the key layout). The application now uses the four S3 environment variables documented in [operations](../../docs/operations.md). The documents below record the original R2 implementation and migration design. Existing object keys and database fields also apply to the S3 deployment.
 
 ## Documents
 

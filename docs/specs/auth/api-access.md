@@ -25,6 +25,7 @@ extension).
 | Entry point | Why public | Protected by |
 | --- | --- | --- |
 | `/` | Landing page, static, links to sign-in / sign-up | No data |
+| `/api/health` | Kubernetes startup, readiness and liveness probes | Static process status only |
 | `/sign-in`, `/sign-up` | Sign-in itself | — |
 | `/api/auth/*` except `/api/auth/keys` | better-auth (OTP send / verify, session) | better-auth rate limits |
 | `/accept-invitation/[id]`, `/api/invitations/*` | An invited person has no account yet | Unguessable invitation id; the check endpoint returns only true/false |

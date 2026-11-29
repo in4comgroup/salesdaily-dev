@@ -581,8 +581,7 @@ export async function guestConfirmOrder(
   if (!r.ok) return r
   if (!r.view.can.confirm) return { ok: false, reason: "forbidden" }
 
-  // Optimistic guard is the source of truth (Neon HTTP has no multi-statement
-  // transactions): zero rows ⇒ already moved / raced ⇒ conflict (FR-6).
+  // Optimistic guard: zero rows ⇒ already moved / raced ⇒ conflict (FR-6).
   const updated = await db
     .update(order)
     .set({ status: "confirmed" })

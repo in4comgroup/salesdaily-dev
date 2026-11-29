@@ -1,6 +1,6 @@
 import "server-only"
 
-import { getActiveStorageProvider } from "@/server/storage/providers"
+import { s3Provider } from "@/server/storage/providers"
 import { S3ObjectStore } from "@/server/storage/s3/client"
 import {
   StorageNotConfiguredError,
@@ -12,9 +12,7 @@ import {
 //
 // Business code stores and reads objects by KEY through these functions
 // only. It never imports the AWS SDK or reads a provider's env vars
-// (lint-enforced). The active provider (STORAGE_PROVIDER, default
-// Cloudflare R2) is resolved lazily on first use, so the app boots without
-// storage configured.
+// (lint-enforced). S3 configuration is resolved on first use.
 
 export { StorageNotConfiguredError, StorageObjectNotFoundError }
 export type { StoredObject }
@@ -23,10 +21,9 @@ let store: S3ObjectStore | null = null
 
 function getStore(): S3ObjectStore {
   if (store) return store
-  const provider = getActiveStorageProvider()
-  const config = provider.resolveConfig(process.env)
-  if ("missing" in config) throw new StorageNotConfiguredError(provider.key, config.missing)
-  store = new S3ObjectStore(provider, config)
+  const config = s3Provider.resolveConfig(process.env)
+  if ("missing" in config) throw new StorageNotConfiguredError(s3Provider.key, config.missing)
+  store = new S3ObjectStore(s3Provider, config)
   return store
 }
 
@@ -74,12 +71,11 @@ export async function deleteObjects(keys: string[]): Promise<number> {
 
 /** Which provider and bucket are in use — no secrets. */
 export function storageInfo(): { provider: string; label: string; details: Record<string, string> } {
-  const provider = getActiveStorageProvider()
-  const config = provider.resolveConfig(process.env)
+  const config = s3Provider.resolveConfig(process.env)
   return {
-    provider: provider.key,
-    label: provider.label,
-    details: "missing" in config ? { missing: config.missing.join(", ") } : provider.describe(config),
+    provider: s3Provider.key,
+    label: s3Provider.label,
+    details: "missing" in config ? { missing: config.missing.join(", ") } : s3Provider.describe(config),
   }
 }
 

@@ -1,22 +1,39 @@
-import { drizzle } from 'drizzle-orm/neon-http';
-import { neonConfig } from '@neondatabase/serverless';
-import { schema } from './schema';
+import { isSQLWrapper } from "drizzle-orm"
+import type { BatchItem } from "drizzle-orm/batch"
+import { drizzle } from "drizzle-orm/node-postgres"
+import { Pool } from "pg"
+import { schema } from "./schema"
 
-// Force a fresh connection per request instead of reusing a pooled
-// keep-alive socket. On this dev machine's network, idle Neon HTTP
-// connections were getting silently dropped (some middlebox/router/AV
-// between here and Neon's eu-central-1 endpoint appears to kill idle
-// sockets), so the next query reused over that half-dead connection failed
-// with ECONNRESET/"fetch failed" — intermittent, but frequent enough to
-// make every page ("no cards"/"no companies") look like data loss. `curl`
-// never hit this because it opens a brand-new connection on every call,
-// which is what we now force here too. Costs one extra TLS handshake per
-// query (Neon's edge responds in ~200-300ms either way), trading a little
-// latency for not silently failing.
-neonConfig.fetchFunction = (url: string | URL, init?: RequestInit) =>
-  fetch(url, {
-    ...init,
-    headers: { ...(init?.headers ?? {}), Connection: 'close' },
-  });
+function createPool() {
+  const max = Number(process.env.DATABASE_POOL_MAX ?? 10)
+  if (!Number.isSafeInteger(max) || max < 1) {
+    throw new Error("DATABASE_POOL_MAX must be a positive integer")
+  }
 
-export const db = drizzle(process.env.DATABASE_URL!, { schema });
+  const pool = new Pool({
+    connectionString: process.env.DATABASE_URL,
+    max,
+    connectionTimeoutMillis: 10_000,
+    keepAlive: true,
+  })
+  pool.on("error", (error) => console.error("[db] idle connection error", error.message))
+  return pool
+}
+
+const state = globalThis as typeof globalThis & { crmPgPool?: Pool }
+const database = drizzle((state.crmPgPool ??= createPool()), { schema })
+
+// Existing write paths build their statements before entering the transaction.
+// Execute their SQL through the transaction's connection, in dependency order.
+// Callers that need returned records use the typed transaction API directly.
+async function batch(statements: readonly BatchItem<"pg">[]): Promise<void> {
+  if (!statements.length) return
+  await database.transaction(async (tx) => {
+    for (const statement of statements) {
+      if (!isSQLWrapper(statement)) throw new Error("Expected a PostgreSQL write statement")
+      await tx.execute(statement)
+    }
+  })
+}
+
+export const db = Object.assign(database, { batch })

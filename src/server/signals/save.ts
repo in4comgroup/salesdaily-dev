@@ -64,9 +64,9 @@ import {
 // One accepted save = one new `signal_taxonomy_version` row (max + 1) plus
 // one `signal_registry_change` row per changed entity (before / after JSON).
 //
-// Atomicity: neon-http has no interactive transactions, so a save first
+// A save first
 // reads and validates (fresh rows, never the cache), then sends ALL writes
-// in ONE `db.batch([...])`. Neon runs a batch as a single non-interactive
+// in ONE `db.batch([...])`. The pool executes each batch in a single
 // transaction: either every statement commits or none does. Statement order
 // inside the batch is still "entity rows → version row → change rows", so
 // even without the batch guarantee the version row would be written only

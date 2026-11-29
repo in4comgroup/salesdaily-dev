@@ -22,6 +22,7 @@ const PUBLIC_PAGES: RegExp[] = [
 ]
 
 const PUBLIC_API: RegExp[] = [
+  /^\/api\/health$/, // static process health for Kubernetes probes
   /^\/api\/auth\/(?!keys(\/|$)).+/, // better-auth (sign-in, OTP, session); NOT /api/auth/keys
   /^\/api\/invitations\/.+/, // invitation lookup before sign-up
   /^\/api\/webhooks\/.+/, // Telegram webhook: per-source secret header

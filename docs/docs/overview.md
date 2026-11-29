@@ -14,7 +14,7 @@ typing as possible:
   chat exports, files dropped in by hand, and saved AI-chat sessions.
 - It **parses** every item with an LLM into a standard Markdown document
   (summary, content, people, companies, products, language) and stores the
-  result in Cloudflare R2. Excel (`.xlsx`) and CSV tables are read too: code
+  result in S3. Excel (`.xlsx`) and CSV tables are read too: code
   builds the tables, the model writes only the summary.
 - It **discovers** companies and contacts mentioned in that material, with
   de-duplication, a blocklist and "this is us" filtering.
@@ -85,7 +85,7 @@ Step by step:
    files uploaded in the chat become items at once). Each item is a `source_item` row; attachments become child rows.
 3. **Process.** Each item is parsed by an LLM (via the Vercel AI Gateway; the
    model per kind of content is chosen by the admin, default Gemini 2.5 Flash)
-   into Markdown, then uploaded to object storage (Cloudflare R2). The daily cron runs
+   into Markdown, then uploaded to S3 object storage. The daily cron runs
    sync → parse → upload automatically for sources with auto-parse on; the
    Sources page offers the same actions by hand («Обработать», Process).
 4. **Discover.** On «Компании» (Companies) the operator runs discovery
