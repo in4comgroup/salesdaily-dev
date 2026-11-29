@@ -16,6 +16,7 @@
   },
   "dependencies": {
     "@ai-sdk/google": "^4.0.121",
+    "@ai-sdk/openai-compatible": "3.0.96",
     "@ai-sdk/react": "^4.0.177",
     "@aws-sdk/client-s3": "^3.1037.0",
     "@better-auth/api-key": "^1.5.6",

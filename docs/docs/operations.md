@@ -61,7 +61,9 @@ Names only. Values live in `.env` locally and in Vercel project settings.
 
 | Variable | Meaning |
 | --- | --- |
-| `AI_GATEWAY_API_KEY` | Vercel AI Gateway key; the only key needed for all LLM calls |
+| `AI_GATEWAY_API_KEY` | Key for the default Vercel AI Gateway |
+| `YANDEX_AI_API_KEY` | Yandex Cloud service-account API key for the opt-in [structured-text pilot](../migrate/README.md#первый-этап-на-стенде) |
+| `YANDEX_AI_FOLDER_ID` | Yandex Cloud folder used in model URIs and the OpenAI Project header |
 
 ### Email (system mail: OTP codes, invitations)
 

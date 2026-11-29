@@ -144,6 +144,8 @@ export type AiToolCapability = "web_search"
 // Gateway adapter (01 §4): the ONLY place with gateway / vendor specifics.
 export interface AiGatewayAdapter {
   key: string
+  // Fail resolution if no candidate is registered and compatible.
+  requiresRegisteredModel?: boolean
   // The gateway's own model catalog, normalized. Used by the "gateway-api"
   // catalog source. Absent = the gateway has no catalog endpoint.
   listCatalog?(gw: GatewayConfig): Promise<NormalizedModel[]>

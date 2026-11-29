@@ -393,6 +393,13 @@
       "when": 1795705088453,
       "tag": "0055_signal_contact_birthday",
       "breakpoints": true
+    },
+    {
+      "idx": 56,
+      "version": "7",
+      "when": 1795969127275,
+      "tag": "0056_yandex_ai_studio_gateway",
+      "breakpoints": true
     }
   ]
 }

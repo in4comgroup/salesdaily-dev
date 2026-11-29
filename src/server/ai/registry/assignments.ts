@@ -243,8 +243,8 @@ export class AiPolicyError extends AiProcessResolutionError {}
  * Order: requested model (only for user-selectable processes, only from the
  * allowed list) → assignment primary → assignment fallbacks → code default.
  * The first compatible candidate wins; the rest (compatible) are fallbacks.
- * Before the first catalog sync (empty registry) the candidates are used
- * unchecked, so a fresh DB still works.
+ * An empty registry is allowed for legacy gateways. Adapters that require
+ * a registered model fail closed until the catalog and assignment are ready.
  */
 export async function resolveProcess(
   processKey: string,
@@ -273,8 +273,14 @@ export async function resolveProcess(
   candidates.push(process.defaultModelId)
 
   const usable = [...new Set(candidates)].filter(
-    (id) => registryEmpty || !checkCompatible(process, models.get(id), adapter, s.policy),
+    (id) => (registryEmpty && !adapter.requiresRegisteredModel) ||
+      !checkCompatible(process, models.get(id), adapter, s.policy),
   )
+  if (!usable.length && adapter.requiresRegisteredModel) {
+    throw new AiProcessResolutionError(
+      `No compatible model of process ${processKey} in gateway ${gateway.id}`,
+    )
+  }
   // Nothing compatible at all: run on the code default, unchecked, rather
   // than fail the business call — unless the default breaks the admin
   // model policy: a privacy / vendor rule is never bypassed silently.
@@ -332,7 +338,8 @@ export async function listUserSelectableModels(processKey: string) {
   const adapter = getGatewayAdapter(gateway.adapter)
   const models = s.models.get(gateway.id) ?? new Map<string, ModelInfo>()
   const modelIds = allowedModelIdsOf(process, assignment).filter(
-    (id) => models.size === 0 || !checkCompatible(process, models.get(id), adapter, s.policy),
+    (id) => (models.size === 0 && !adapter.requiresRegisteredModel) ||
+      !checkCompatible(process, models.get(id), adapter, s.policy),
   )
   const primary = assignment?.primaryModelId ?? process.defaultModelId
   return {
