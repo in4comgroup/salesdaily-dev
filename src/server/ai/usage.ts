@@ -1,7 +1,7 @@
 import "server-only"
 
 import { randomUUID } from "node:crypto"
-import { and, eq, isNull, lt, sql } from "drizzle-orm"
+import { and, eq, isNull, lt, notExists, sql } from "drizzle-orm"
 import { db } from "@/db/drizzle"
 import { aiGateway, aiUsageEvent } from "@/db/schema"
 import { getGatewayAdapter } from "@/server/ai/gateways"
@@ -207,14 +207,19 @@ export async function reconcileUsageCosts(): Promise<ReconcileResult> {
           sql`cardinality(${aiUsageEvent.responseIds}) > 0`,
           lt(aiUsageEvent.costReconcileAttempts, RECONCILE_MAX_ATTEMPTS),
           lt(aiUsageEvent.createdAt, new Date(Date.now() - RECONCILE_MIN_AGE_MS)),
+          notExists(db.select({ id: aiGateway.id }).from(aiGateway).where(and(
+            eq(aiGateway.id, aiUsageEvent.gatewayId),
+            eq(aiGateway.isEnabled, false),
+          ))),
         ),
       )
       .limit(RECONCILE_BATCH)
     const gateways = new Map((await db.select().from(aiGateway)).map((g) => [g.id, g]))
 
     for (const row of rows) {
-      out.checked++
       const gw = gateways.get(row.gatewayId)
+      if (gw && !gw.isEnabled) continue
+      out.checked++
       const adapter = gw ? getGatewayAdapter(gw.adapter) : null
       if (!gw || !adapter?.lookupCost) {
         // Nothing can give an exact cost: stop retrying this row.

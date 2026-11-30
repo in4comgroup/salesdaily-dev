@@ -164,6 +164,7 @@ export function invalidateAiRegistryCache() {
 export type Incompatibility =
   | { reason: "unknown_model" }
   | { reason: "unavailable" }
+  | { reason: "gateway_unavailable" }
   | { reason: "not_language" }
   | { reason: "missing_capability"; capability: AiCapability }
   | { reason: "no_vendor_tool"; capability: AiCapability }
@@ -371,7 +372,9 @@ export async function listProcessStatuses(): Promise<ProcessStatus[]> {
     const gateway = gatewayId ? s.gateways.get(gatewayId) : undefined
     const problems: ProcessStatus["problems"] = []
     let effective = a?.primaryModelId ?? p.defaultModelId
-    if (gateway) {
+    if (!gateway?.isEnabled) {
+      problems.push({ modelId: effective, problem: { reason: "gateway_unavailable" } })
+    } else {
       const adapter = getGatewayAdapter(gateway.adapter)
       const models = s.models.get(gateway.id) ?? new Map()
       if (models.size > 0) {

@@ -65,7 +65,7 @@ import {
 } from "@/components/blocks/admin-ai-models"
 import type { AdminAiProcess } from "@/app/api/admin/ai/processes/route"
 import { AdminAiPolicy } from "@/components/blocks/admin-ai-policy"
-import type { AiModelListRow } from "@/app/api/admin/ai/models/route"
+import type { AiGatewayRow, AiModelListRow } from "@/app/api/admin/ai/models/route"
 
 type CompatibleModel = AiModelListRow & { costPer1000: number | null }
 
@@ -75,6 +75,7 @@ const ALL_VENDORS = "__all__"
 const PROBLEM_LABELS: Record<string, string> = {
   unknown_model: "модели нет в каталоге",
   unavailable: "модель недоступна",
+  gateway_unavailable: "шлюз недоступен",
   not_language: "не языковая модель",
   missing_capability: "нет возможности",
   no_vendor_tool: "шлюз не даёт инструмент",
@@ -107,8 +108,12 @@ function EditProcessDialog({
   onSaved: () => void
 }) {
   const open = !!process
+  const [gateways, setGateways] = useState<AiGatewayRow[]>([])
+  const [gatewayError, setGatewayError] = useState<string | null>(null)
+  const [gatewayId, setGatewayId] = useState<string | null>(null)
   const [loaded, setLoaded] = useState<{
     key: string
+    gatewayId: string
     models: CompatibleModel[]
     incompatibleCount: number
     hasUsage: boolean
@@ -125,6 +130,8 @@ function EditProcessDialog({
   const [formKey, setFormKey] = useState<string | null>(null)
   if (process && formKey !== process.key) {
     setFormKey(process.key)
+    setGatewayId(process.gatewayId)
+    setLoaded(null)
     setPrimary(process.primaryModelId)
     setFallbacks(process.fallbackModelIds)
     setAllowed(process.allowedModelIds)
@@ -134,10 +141,31 @@ function EditProcessDialog({
   if (!process && formKey !== null) setFormKey(null)
 
   useEffect(() => {
-    if (!process?.gatewayId) return
+    if (!open) return
     let cancelled = false
-    const key = process.key
-    const params = new URLSearchParams({ compatible: key, gatewayId: process.gatewayId })
+    fetch("/api/admin/ai/models?gateways=1")
+      .then(async (r) => {
+        if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error ?? `HTTP ${r.status}`)
+        return r.json() as Promise<{ gateways: AiGatewayRow[] }>
+      })
+      .then((data) => {
+        if (cancelled) return
+        setGateways(data.gateways)
+        setGatewayError(null)
+      })
+      .catch((error) => {
+        if (!cancelled) setGatewayError(error instanceof Error ? error.message : String(error))
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [open])
+
+  const processKey = process?.key
+  useEffect(() => {
+    if (!processKey || !gatewayId) return
+    let cancelled = false
+    const params = new URLSearchParams({ compatible: processKey, gatewayId })
     fetch(`/api/admin/ai/processes?${params}`)
       .then(async (r) => {
         if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error ?? `HTTP ${r.status}`)
@@ -147,12 +175,13 @@ function EditProcessDialog({
           hasUsage: boolean
         }>
       })
-      .then((d) => !cancelled && setLoaded({ key, ...d, error: null }))
+      .then((d) => !cancelled && setLoaded({ key: processKey, gatewayId, ...d, error: null }))
       .catch(
         (e) =>
           !cancelled &&
           setLoaded({
-            key,
+            key: processKey,
+            gatewayId,
             models: [],
             incompatibleCount: 0,
             hasUsage: false,
@@ -162,9 +191,11 @@ function EditProcessDialog({
     return () => {
       cancelled = true
     }
-  }, [process?.key, process?.gatewayId])
+  }, [processKey, gatewayId])
 
-  const current = loaded && process && loaded.key === process.key ? loaded : null
+  const current = loaded?.key === processKey && loaded?.gatewayId === gatewayId ? loaded : null
+  const selectedGateway = gateways.find((gateway) => gateway.id === gatewayId)
+  const sameGateway = gatewayId === process?.gatewayId
   // Cheapest first: by cost per 1,000 calls when the process has usage,
   // else by input price (the server's order).
   const models = useMemo(() => {
@@ -187,9 +218,23 @@ function EditProcessDialog({
         `${m.modelId} ${m.name} ${m.vendor ?? ""}`.toLowerCase().includes(query)),
   )
 
-  const nameOf = (id: string) => byId.get(id)?.name ?? process?.models[id]?.name ?? id
+  const nameOf = (id: string) =>
+    byId.get(id)?.name ?? (sameGateway ? process?.models[id]?.name : undefined) ?? id
   const before = process ? byId.get(process.primaryModelId)?.costPer1000 ?? null : null
   const after = byId.get(primary)?.costPer1000 ?? null
+  const canSave = !!gatewayId && selectedGateway?.isEnabled !== false && byId.has(primary)
+
+  const selectGateway = (id: string) => {
+    if (!process || id === gatewayId) return
+    const useSaved = id === process.gatewayId
+    setGatewayId(id)
+    setLoaded(null)
+    setPrimary(useSaved ? process.primaryModelId : "")
+    setFallbacks(useSaved ? process.fallbackModelIds : [])
+    setAllowed(useSaved ? process.allowedModelIds : [])
+    setQ("")
+    setVendor(ALL_VENDORS)
+  }
 
   const setAsPrimary = (id: string) => {
     setPrimary(id)
@@ -213,7 +258,7 @@ function EditProcessDialog({
     setAllowed((a) => (a.includes(id) ? a.filter((x) => x !== id) : [...a, id]))
 
   const save = async (reset = false) => {
-    if (!process) return
+    if (!process || (!reset && !canSave)) return
     setSaving(true)
     try {
       const r = await fetch("/api/admin/ai/processes", {
@@ -224,7 +269,7 @@ function EditProcessDialog({
             ? { processKey: process.key, reset: true }
             : {
                 processKey: process.key,
-                gatewayId: process.gatewayId,
+                gatewayId,
                 primaryModelId: primary,
                 fallbackModelIds: fallbacks,
                 allowedModelIds: process.userSelectable
@@ -257,8 +302,28 @@ function EditProcessDialog({
             {/* Current choice */}
             <div className="space-y-2 rounded-lg border p-3 text-sm">
               <div className="flex flex-wrap items-center gap-2">
+                <span className="w-32 text-muted-foreground">Шлюз</span>
+                <Select value={gatewayId ?? ""} onValueChange={selectGateway} disabled={saving || !gateways.length}>
+                  <SelectTrigger size="sm" className="w-56" aria-label="Шлюз">
+                    <SelectValue placeholder={gatewayId ?? "Выберите шлюз"} />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {gateways.map((gateway) => (
+                      <SelectItem key={gateway.id} value={gateway.id} disabled={!gateway.isEnabled}>
+                        {gateway.name}{gateway.isEnabled ? "" : " (выключен)"}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                {gatewayError && <span className="text-xs text-red-500">Не удалось загрузить шлюзы: {gatewayError}</span>}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
                 <span className="w-32 text-muted-foreground">Основная модель</span>
-                <Badge variant="secondary">{nameOf(primary)}</Badge>
+                {primary ? (
+                  <Badge variant="secondary">{nameOf(primary)}</Badge>
+                ) : (
+                  <span className="text-xs text-muted-foreground">Выберите модель ниже</span>
+                )}
                 {primary === process.defaultModelId && (
                   <span className="text-xs text-muted-foreground">(по умолчанию)</span>
                 )}
@@ -286,7 +351,7 @@ function EditProcessDialog({
                   ))
                 )}
               </div>
-              {current?.hasUsage && primary !== process.primaryModelId && (
+              {sameGateway && current?.hasUsage && primary && primary !== process.primaryModelId && (
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="w-32 text-muted-foreground">Стоимость</span>
                   <span>
@@ -297,7 +362,7 @@ function EditProcessDialog({
               {process.userSelectable && (
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="w-32 text-muted-foreground">Доступны пользователям</span>
-                  {[...new Set([primary, ...allowed])].map((id) => (
+                  {[...new Set([primary, ...allowed])].filter(Boolean).map((id) => (
                     <Badge key={id} variant="outline">
                       {nameOf(id)}
                     </Badge>
@@ -340,12 +405,18 @@ function EditProcessDialog({
 
             {/* Compatible models, cheapest first */}
             <div className="min-h-0 flex-1 overflow-y-auto rounded-lg border">
-              {!current ? (
+              {!gatewayId ? (
+                <p className="p-4 text-sm text-muted-foreground">Выберите шлюз для просмотра моделей.</p>
+              ) : !current ? (
                 <div className="flex justify-center py-10">
                   <Loader className="h-5 w-5 animate-spin text-muted-foreground" />
                 </div>
               ) : current.error ? (
                 <p className="p-4 text-sm text-red-500">{current.error}</p>
+              ) : !visible.length ? (
+                <p className="p-4 text-sm text-muted-foreground">
+                  {models.length ? "Модели по этим фильтрам не найдены." : "У шлюза нет совместимых моделей для этого процесса."}
+                </p>
               ) : (
                 <Table>
                   <TableHeader className="sticky top-0 bg-card">
@@ -460,7 +531,7 @@ function EditProcessDialog({
             <Button variant="outline" onClick={onClose} disabled={saving}>
               Отмена
             </Button>
-            <Button onClick={() => save(false)} disabled={saving || !primary || !current}>
+            <Button onClick={() => save(false)} disabled={saving || !canSave}>
               {saving && <Loader className="h-4 w-4 animate-spin" />}
               Сохранить
             </Button>
@@ -653,7 +724,6 @@ export function AdminAiProcesses() {
                               variant="ghost"
                               size="icon-sm"
                               aria-label="Изменить"
-                              disabled={!p.gatewayId}
                               onClick={() => setEditing(p)}
                             >
                               <Pencil className="h-4 w-4" />

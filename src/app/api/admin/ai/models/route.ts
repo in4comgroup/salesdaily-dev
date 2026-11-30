@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from "next/server"
+import { z } from "zod"
 import { getServerSession } from "@/lib/get-session"
 import { AI_CAPABILITIES, type AiCapability } from "@/lib/ai-capabilities"
 import {
@@ -9,6 +10,7 @@ import {
   type AiModelSort,
 } from "@/server/ai/registry/models"
 import { modelUsageLast30d } from "@/server/ai/usage-stats"
+import { GatewayUpdateError, updateAiGateway } from "@/server/ai/registry/gateways"
 
 // Model registry for the «Модели» tab on /settings. Platform admins only.
 //   GET ?gateways=1                       → { gateways }
@@ -27,6 +29,10 @@ export type AiModelDetail = NonNullable<Awaited<ReturnType<typeof getAiModel>>> 
 }
 
 const SORTS: AiModelSort[] = ["name", "vendor", "cost_input", "cost_output", "context"]
+const gatewayUpdate = z.object({
+  gatewayId: z.string().trim().min(1),
+  action: z.enum(["set_default", "enable", "disable"]),
+})
 
 export async function GET(request: NextRequest) {
   const session = await getServerSession()
@@ -86,5 +92,30 @@ export async function GET(request: NextRequest) {
   } catch (error) {
     console.error("[admin/ai/models] Error:", error)
     return NextResponse.json({ error: "Failed to load models" }, { status: 500 })
+  }
+}
+
+export async function PATCH(request: NextRequest) {
+  const session = await getServerSession()
+  if (!session?.user) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
+  }
+  if (session.user.role !== "admin") {
+    return NextResponse.json({ error: "Forbidden" }, { status: 403 })
+  }
+
+  const body = gatewayUpdate.safeParse(await request.json().catch(() => null))
+  if (!body.success) {
+    return NextResponse.json({ error: "Некорректное действие для шлюза" }, { status: 400 })
+  }
+  try {
+    await updateAiGateway(body.data.gatewayId, body.data.action)
+    return NextResponse.json({ gateways: await listAiGateways() })
+  } catch (error) {
+    if (error instanceof GatewayUpdateError) {
+      return NextResponse.json({ error: error.message }, { status: 400 })
+    }
+    console.error("[admin/ai/models] Gateway update failed:", error)
+    return NextResponse.json({ error: "Не удалось обновить шлюз" }, { status: 500 })
   }
 }

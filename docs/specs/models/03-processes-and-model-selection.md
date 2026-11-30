@@ -113,6 +113,7 @@ Table grouped by `group`:
 
 «Изменить» (Edit) opens a dialog:
 
+- «Шлюз» (Gateway) starts with the process's current gateway. Selecting an enabled gateway loads its compatible models and clears selections from the previous gateway. Returning to the current gateway restores the saved selections. Save updates the process's gateway and models together.
 - Model picker showing **only compatible models**, with filters (vendor,
   search) and columns: name, vendor, input / output price, context, «≈ $ за
   1 000 вызовов» for this process, capability icons, ZDR.

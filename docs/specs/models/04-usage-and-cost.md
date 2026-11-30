@@ -68,6 +68,8 @@ web-search count cannot be read from the result, the estimate is too low for
 
 ## 4. Exact cost (reconcile)
 
+Disabled gateways are skipped. Their recorded estimates remain available for reporting.
+
 - Background job every 15 minutes: events with `cost_actual_usd IS NULL`,
   `response_id` present, older than 2 minutes → `adapter.lookupCost(id)`
   (Vercel: `getGenerationInfo` → `totalCost`; gateways without `lookupCost` keep the estimate) → store.

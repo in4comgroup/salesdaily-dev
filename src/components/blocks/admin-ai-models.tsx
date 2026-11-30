@@ -28,6 +28,12 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { Checkbox } from "@/components/ui/checkbox"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import {
@@ -70,6 +76,7 @@ import type {
   AiModelDetail,
   AiModelListRow,
 } from "@/app/api/admin/ai/models/route"
+import type { AiGatewayAction } from "@/server/ai/registry/gateways"
 import { DEFAULT_PAGE_SIZE, TablePager, type PageSize } from "@/components/blocks/table-pager"
 
 const ALL_TYPES = "all"
@@ -560,6 +567,7 @@ export function AdminAiModels() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [syncing, setSyncing] = useState(false)
+  const [updatingGateway, setUpdatingGateway] = useState(false)
   const [openModel, setOpenModel] = useState<string | null>(null)
 
   const gateway = gateways.find((g) => g.id === gatewayId) ?? null
@@ -692,6 +700,26 @@ export function AdminAiModels() {
     }
   }
 
+  const changeGateway = async (action: AiGatewayAction) => {
+    if (!gatewayId) return
+    setUpdatingGateway(true)
+    try {
+      const response = await fetch("/api/admin/ai/models", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ gatewayId, action }),
+      })
+      const data = (await response.json()) as { gateways?: AiGatewayRow[]; error?: string }
+      if (!response.ok || !data.gateways) throw new Error(data.error ?? `HTTP ${response.status}`)
+      setGateways(data.gateways)
+      toast.success(action === "set_default" ? "Шлюз по умолчанию изменён" : action === "enable" ? "Шлюз включён" : "Шлюз выключен")
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : String(error))
+    } finally {
+      setUpdatingGateway(false)
+    }
+  }
+
   const vendorSelectOptions = useMemo(
     () => vendorOptions.map((v) => ({ value: v.value, label: v.value, hint: String(v.count) })),
     [vendorOptions],
@@ -723,6 +751,7 @@ export function AdminAiModels() {
               {gateways.map((g) => (
                 <SelectItem key={g.id} value={g.id}>
                   {g.name}
+                  {g.isDefault ? " (по умолчанию)" : ""}
                   {!g.isEnabled ? " (выключен)" : ""}
                 </SelectItem>
               ))}
@@ -795,7 +824,30 @@ export function AdminAiModels() {
                 </div>
               )}
             </div>
-            <Button size="sm" variant="outline" onClick={syncNow} disabled={syncing || !gatewayId}>
+            {gateway && (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button size="sm" variant="outline" disabled={updatingGateway || syncing}>
+                    Настройки шлюза
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem
+                    disabled={gateway.isDefault || !gateway.isEnabled}
+                    onSelect={() => changeGateway("set_default")}
+                  >
+                    Сделать шлюзом по умолчанию
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    disabled={gateway.isDefault && gateway.isEnabled}
+                    onSelect={() => changeGateway(gateway.isEnabled ? "disable" : "enable")}
+                  >
+                    {gateway.isEnabled ? "Выключить шлюз" : "Включить шлюз"}
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
+            <Button size="sm" variant="outline" onClick={syncNow} disabled={syncing || updatingGateway || !gatewayId}>
               {syncing ? (
                 <Loader className="h-4 w-4 animate-spin" />
               ) : (

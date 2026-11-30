@@ -137,12 +137,13 @@ Platform admins only (same gate as the rest of `/settings`).
 
 Toolbar (white toolbar convention):
 
-- «Провайдер шлюза» (Gateway provider) select — today one value, «Vercel AI Gateway»
+- «Провайдер шлюза» (Gateway provider) shows the configured gateways and their default and enabled status.
 - «Тип» (Type) select — default «Языковые» (language)
 - «Разработчик» (Vendor) multi-select — google, openai, anthropic, …
 - «Возможности» (Capabilities) multi-select chips — tools, web search, images, PDF, audio, video, structured output, reasoning
 - Search box — matches model id, name and vendor
 - «Только доступные» (Available only) checkbox — default on
+- «Настройки шлюза» (Gateway settings) sets an enabled gateway as the default or enables/disables the selected gateway. The default gateway must be enabled. Explicit process assignments are retained. Configure compatible models in «Процессы ИИ» before disabling their previous gateway.
 - Right side: «Синхронизировать» button + «Обновлено: <time>» + last error, if any
 
 Table columns: Model (name + id), Vendor, Type, Context, Input $/1M,
