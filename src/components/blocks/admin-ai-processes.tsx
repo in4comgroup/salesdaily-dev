@@ -120,8 +120,8 @@ function EditProcessDialog({
     error: string | null
   } | null>(null)
   const [primary, setPrimary] = useState("")
-  const [fallbacks, setFallbacks] = useState<string[]>([])
-  const [allowed, setAllowed] = useState<string[]>([])
+  const [selectedFallbacks, setFallbacks] = useState<string[]>([])
+  const [selectedAllowed, setAllowed] = useState<string[]>([])
   const [q, setQ] = useState("")
   const [vendor, setVendor] = useState(ALL_VENDORS)
   const [saving, setSaving] = useState(false)
@@ -206,6 +206,9 @@ function EditProcessDialog({
     )
   }, [current])
   const byId = useMemo(() => new Map(models.map((m) => [m.modelId, m])), [models])
+  // Saved selections and code defaults can outlive a gateway or catalog change.
+  const fallbacks = selectedFallbacks.filter((id) => byId.has(id))
+  const allowed = selectedAllowed.filter((id) => byId.has(id))
   const vendors = useMemo(
     () => [...new Set(models.map((m) => m.vendor).filter((v): v is string => !!v))].sort(),
     [models],
@@ -242,18 +245,20 @@ function EditProcessDialog({
   }
   const toggleFallback = (id: string) => {
     if (id === primary) return
-    setFallbacks((f) =>
-      f.includes(id) ? f.filter((x) => x !== id) : f.length < MAX_FALLBACKS ? [...f, id] : f,
-    )
+    if (fallbacks.includes(id)) {
+      setFallbacks(fallbacks.filter((x) => x !== id))
+    } else if (fallbacks.length < MAX_FALLBACKS) {
+      setFallbacks([...fallbacks, id])
+    }
   }
-  const moveFallback = (i: number, d: -1 | 1) =>
-    setFallbacks((f) => {
-      const j = i + d
-      if (j < 0 || j >= f.length) return f
-      const next = [...f]
-      ;[next[i], next[j]] = [next[j], next[i]]
-      return next
-    })
+  const moveFallback = (i: number, d: -1 | 1) => {
+    const j = i + d
+    if (j < 0 || j >= fallbacks.length) return
+    const next = [...fallbacks]
+    const [moved] = next.splice(i, 1)
+    next.splice(j, 0, moved)
+    setFallbacks(next)
+  }
   const toggleAllowed = (id: string) =>
     setAllowed((a) => (a.includes(id) ? a.filter((x) => x !== id) : [...a, id]))
 
