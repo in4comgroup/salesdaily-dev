@@ -6,7 +6,6 @@ import type { AiGatewayAdapter, GatewayConfig, NormalizedModel } from "@/server/
 
 const BASE_URL = "https://ai.api.cloud.yandex.net/v1"
 const MODEL_NAME = "yandexgpt-5.1"
-const MODEL_ID = `yandex/${MODEL_NAME}`
 const catalogResponse = z.object({
   data: z.array(z.looseObject({ id: z.string().trim().min(1) })),
 })
@@ -20,10 +19,15 @@ function credentials(gateway: GatewayConfig) {
   return { authorization: `Api-Key ${apiKey}`, folderId }
 }
 
-function mapCatalogModel(raw: { id: string }, pilotUri: string): NormalizedModel {
-  if (raw.id === pilotUri) {
+function supportsStructuredOutput(uri: string, folderId: string): boolean {
+  const modelUri = `gpt://${folderId}/${MODEL_NAME}`
+  return uri === modelUri || uri === `${modelUri}/latest`
+}
+
+function mapCatalogModel(raw: { id: string }, folderId: string): NormalizedModel {
+  if (supportsStructuredOutput(raw.id, folderId)) {
     return {
-      modelId: MODEL_ID,
+      modelId: raw.id,
       name: "YandexGPT Pro 5.1",
       vendor: "yandex",
       type: "language",
@@ -65,18 +69,14 @@ export const yandexAiStudioAdapter: AiGatewayAdapter = {
     const result = catalogResponse.safeParse(await response.json())
     if (!result.success) throw new Error("Yandex AI Studio /models: invalid model list")
 
-    // Preserve the assigned pilot ID. The API returns basic discovery metadata,
-    // so new entries only get capabilities after the adapter supports them.
-    const pilotUri = `gpt://${folderId}/${MODEL_NAME}`
-    return result.data.data.map((model) => mapCatalogModel(model, pilotUri))
+    return result.data.data.map((model) => mapCatalogModel(model, folderId))
   },
 
   languageModel(modelId, gateway) {
-    if (modelId !== MODEL_ID) {
+    const { authorization, folderId } = credentials(gateway)
+    if (!supportsStructuredOutput(modelId, folderId)) {
       throw new Error(`Unknown Yandex AI Studio model: ${modelId}`)
     }
-
-    const { authorization, folderId } = credentials(gateway)
 
     const provider = createOpenAICompatible({
       name: "yandex-ai-studio",
@@ -89,7 +89,7 @@ export const yandexAiStudioAdapter: AiGatewayAdapter = {
       supportsStructuredOutputs: true,
       includeUsage: true,
     })
-    return provider.languageModel(`gpt://${folderId}/${MODEL_NAME}`)
+    return provider.languageModel(modelId)
   },
 
   callOptions() {
@@ -99,15 +99,11 @@ export const yandexAiStudioAdapter: AiGatewayAdapter = {
 
   readResult(result) {
     const response = (result.finalStep ?? result).response
-    const model = response?.modelId
-    const responseModel = model?.startsWith("gpt://") && model.split("/").at(-1) === MODEL_NAME
-      ? MODEL_ID
-      : model
     const responseIds = result.steps?.flatMap(({ response: step }) => step?.id ? [step.id] : [])
     return {
       responseId: response?.id,
       responseIds: responseIds?.length ? responseIds : response?.id ? [response.id] : undefined,
-      responseModel,
+      responseModel: response?.modelId,
       providerName: "yandex",
     }
   },
