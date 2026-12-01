@@ -109,7 +109,7 @@ Table grouped by `group`:
 | Fallbacks | Count + names on hover |
 | Cost estimate | «≈ $X за 1 000 вызовов» (≈ $X per 1,000 calls), from the average tokens per call of this process over the last 30 days (04) × the model's prices. «нет данных» when there is no usage yet |
 | Usage (30 d) | Calls, total cost |
-| Status | Warning if the model is deprecated / unavailable / incompatible |
+| Status | Warnings for unavailable or incompatible assigned models. The code default is checked when no assignment exists or every assigned model is unusable. |
 
 «Изменить» (Edit) opens a dialog:
 

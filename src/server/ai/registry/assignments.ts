@@ -380,12 +380,19 @@ export async function listProcessStatuses(): Promise<ProcessStatus[]> {
       const adapter = getGatewayAdapter(gateway.adapter)
       const models = s.models.get(gateway.id) ?? new Map()
       if (models.size > 0) {
-        const ids = [...new Set([...(a ? [a.primaryModelId, ...a.fallbackModelIds] : []), p.defaultModelId])]
+        const ids = [...new Set(a ? [a.primaryModelId, ...a.fallbackModelIds] : [p.defaultModelId])]
+        let compatibleModelId: string | undefined
         for (const id of ids) {
           const problem = checkCompatible(p, models.get(id), adapter, s.policy)
           if (problem) problems.push({ modelId: id, problem })
+          else compatibleModelId ??= id
         }
-        effective = ids.find((id) => !problems.some((x) => x.modelId === id)) ?? p.defaultModelId
+        // The code default matters to the status only if no assigned model can run.
+        if (!compatibleModelId && !ids.includes(p.defaultModelId)) {
+          const problem = checkCompatible(p, models.get(p.defaultModelId), adapter, s.policy)
+          if (problem) problems.push({ modelId: p.defaultModelId, problem })
+        }
+        effective = compatibleModelId ?? p.defaultModelId
       }
     }
     out.push({
