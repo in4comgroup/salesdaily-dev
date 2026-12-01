@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { aiGateway, aiModel, aiProcessAssignment } from "@/db/schema"
-import { invalidateAiRegistryCache, listProcessStatuses } from "./assignments"
+import { invalidateAiRegistryCache, listCompatibleModelIds, listProcessStatuses } from "./assignments"
 
 const { from } = vi.hoisted(() => ({ from: vi.fn() }))
 vi.mock("@/db/drizzle", () => ({ db: { select: () => ({ from }) } }))
@@ -13,7 +13,7 @@ const fallback = `${primary}/latest`
 const codeDefault = "google/gemini-3.1-flash-lite"
 const unavailable = "gpt://test-folder/missing"
 
-async function chatStatus(assignment: { primaryModelId: string; fallbackModelIds: string[] } | null) {
+function mockRegistry(assignment: { primaryModelId: string; fallbackModelIds: string[] } | null) {
   vi.stubEnv("YANDEX_AI_FOLDER_ID", "test-folder")
   from.mockImplementation(async (table) => {
     if (table === aiGateway) {
@@ -25,13 +25,20 @@ async function chatStatus(assignment: { primaryModelId: string; fallbackModelIds
         : []
     }
     if (table === aiModel) {
-      return [primary, fallback].map((modelId) => ({
-        gatewayId: "yandex", modelId, type: "language", isAvailable: true, toolCall: true,
-      }))
+      return [
+        { modelId: primary, toolCall: true, structuredOutput: true },
+        { modelId: fallback, toolCall: true, structuredOutput: true },
+        { modelId: "gpt://test-folder/yandexgpt-5-pro", toolCall: true, structuredOutput: true },
+        { modelId: "gpt://test-folder/aliceai-llm-flash", toolCall: true },
+        { modelId: "gpt://test-folder/qwen3.6-35b-a3b", inputModalities: ["text", "image"] },
+      ].map((model) => ({ gatewayId: "yandex", type: "language", isAvailable: true, ...model }))
     }
     throw new Error("Unexpected registry query")
   })
+}
 
+async function chatStatus(assignment: Parameters<typeof mockRegistry>[0]) {
+  mockRegistry(assignment)
   return (await listProcessStatuses()).find(({ key }) => key === "chat.assistant")
 }
 
@@ -70,5 +77,23 @@ describe("AI process status", () => {
   it("checks the code default for an unassigned process", async () => {
     const status = await chatStatus(null)
     expect(status?.problems).toEqual([{ modelId: codeDefault, problem: { reason: "unknown_model" } }])
+  })
+})
+
+describe("Yandex model picker", () => {
+  it("offers models by the requirements of each process", async () => {
+    mockRegistry(null)
+    const pro5 = "gpt://test-folder/yandexgpt-5-pro"
+    const flash = "gpt://test-folder/aliceai-llm-flash"
+    const [email, chat, images, search] = await Promise.all([
+      listCompatibleModelIds("parsing.email", "yandex"),
+      listCompatibleModelIds("chat.assistant", "yandex"),
+      listCompatibleModelIds("parsing.image", "yandex"),
+      listCompatibleModelIds("chat.web_search", "yandex"),
+    ])
+    expect(email.compatible).toEqual([primary, fallback, pro5])
+    expect(chat.compatible).toEqual([primary, fallback, pro5, flash])
+    expect(images.compatible).toEqual([])
+    expect(search.compatible).toEqual([primary, fallback])
   })
 })

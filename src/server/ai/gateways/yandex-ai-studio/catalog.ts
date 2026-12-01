@@ -68,18 +68,32 @@ const modelDetails = new Map<string, ModelDetails>([
   ["emb/text-embeddings-v2-query", { ...embeddingModel, name: "Yandex Text Embeddings v2 (query)" }],
 ])
 
-export function mapCatalogModel(raw: { id: string }, folderId: string): NormalizedModel {
-  const [, scheme, folder, path = ""] = /^([a-z][\w+.-]*):\/\/([^/]+)\/(.+)$/.exec(raw.id) ?? []
-  const type = { gpt: "language", emb: "embedding", art: "image" } as const
+function parseCatalogId(id: string) {
+  const [, scheme, folder, path = ""] = /^([a-z][\w+.-]*):\/\/([^/]+)\/(.+)$/.exec(id) ?? []
+  return { scheme, folder, path }
+}
+
+function detailsFor({ scheme, folder, path }: ReturnType<typeof parseCatalogId>, folderId: string) {
+  if (folder !== folderId) return undefined
   const key = scheme === "emb"
     ? path.replace(/^([^/]+)\/(?:latest(?:@[\w-]+)?)?$/, "$1")
     : path.replace(/^([^/]+)\/latest$/, "$1")
-  const details = folder === folderId ? modelDetails.get(`${scheme}/${key}`) : undefined
+  return modelDetails.get(`${scheme}/${key}`)
+}
+
+export function getCatalogModelDetails(id: string, folderId: string) {
+  return detailsFor(parseCatalogId(id), folderId)
+}
+
+export function mapCatalogModel(raw: { id: string }, folderId: string): NormalizedModel {
+  const parsed = parseCatalogId(raw.id)
+  const { scheme, path } = parsed
+  const type = { gpt: "language", emb: "embedding", art: "image" } as const
   return {
     modelId: raw.id,
     name: path || raw.id,
     type: scheme === "gpt" || scheme === "emb" || scheme === "art" ? type[scheme] : "unknown",
-    ...details,
+    ...detailsFor(parsed, folderId),
     raw,
   }
 }

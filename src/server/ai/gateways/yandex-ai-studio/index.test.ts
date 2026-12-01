@@ -186,30 +186,43 @@ describe("Yandex AI Studio adapter", () => {
     ])
   })
 
-  it("keeps catalog metadata separate from language model execution support", async () => {
+  it("uses documented catalog models for Chat Completions and keeps search on Pro 5.1", async () => {
     vi.stubEnv("YANDEX_AI_API_KEY", "test-key")
     vi.stubEnv("YANDEX_AI_FOLDER_ID", "test-folder")
-    const ids = [
+    const supported = [
       "gpt://test-folder/yandexgpt/latest",
+      "gpt://test-folder/yandexgpt/rc",
+      "gpt://test-folder/yandexgpt-5.1",
+      "gpt://test-folder/yandexgpt-5.1/latest",
+      "gpt://test-folder/yandexgpt-5-pro",
+      "gpt://test-folder/aliceai-llm",
       "gpt://test-folder/aliceai-llm-flash",
+      "gpt://test-folder/deepseek-v4.1-flash/latest",
+      "gpt://test-folder/qwen3.6-35b-a3b",
+    ]
+    const unsupported = [
       "gpt://test-folder/yandexgpt-5.1-custom",
       "gpt://other-folder/yandexgpt-5.1",
+      "gpt://test-folder/speech-realtime-max-tts-live/latest",
+      "art://test-folder/aliceai-image-art-3.0",
+      "emb://test-folder/text-search-doc",
     ]
+    const ids = [...supported, ...unsupported]
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ data: ids.map((id) => ({ id })) })))
 
     const models = await yandexAiStudioAdapter.listCatalog!(gateway)
     expect(models.map(({ modelId }) => modelId)).toEqual(ids)
-    expect(models[0].structuredOutput).toBe(true)
-    expect(models[1].toolCall).toBe(true)
-    expect(models.slice(2).map(({ toolCall, structuredOutput }) => [toolCall, structuredOutput]))
-      .toEqual([[undefined, undefined], [undefined, undefined]])
-    for (const model of models) {
-      expect(yandexAiStudioAdapter.supportsLanguageModel!(model.modelId)).toBe(false)
-      expect(() => yandexAiStudioAdapter.languageModel(model.modelId, gateway))
-        .toThrow("Unknown Yandex AI Studio model")
+    for (const modelId of supported) {
+      expect(yandexAiStudioAdapter.supportsLanguageModel!(modelId)).toBe(true)
+      expect(yandexAiStudioAdapter.languageModel(modelId, gateway)).toMatchObject({ modelId })
     }
-    expect(yandexAiStudioAdapter.supportsLanguageModel!("gpt://test-folder/yandexgpt-5.1")).toBe(true)
-    expect(yandexAiStudioAdapter.supportsLanguageModel!("gpt://test-folder/yandexgpt-5.1/latest")).toBe(true)
+    for (const modelId of unsupported) {
+      expect(yandexAiStudioAdapter.supportsLanguageModel!(modelId)).toBe(false)
+      expect(() => yandexAiStudioAdapter.languageModel(modelId, gateway)).toThrow("Unknown Yandex AI Studio model")
+    }
+    const searchModels = ["gpt://test-folder/yandexgpt-5.1", "gpt://test-folder/yandexgpt-5.1/latest"]
+    expect(models.filter((model) => model.webSearch).map(({ modelId }) => modelId)).toEqual(searchModels)
+    expect(ids.filter((id) => yandexAiStudioAdapter.webSearchModel!.supports(id))).toEqual(searchModels)
   })
 
   it.each([true, false])("returns only provider citations and reports search grounding (%s)", async (grounded) => {
@@ -282,10 +295,10 @@ describe("Yandex AI Studio adapter", () => {
     await expect(yandexAiStudioAdapter.listCatalog!(gateway)).rejects.toThrow("invalid model list")
   })
 
-  it("sends a structured text request and reports its usage and registry model", async () => {
+  it.each(["yandexgpt-5.1/latest", "yandexgpt-5-pro"] as const)("sends structured text requests for %s", async (model) => {
     vi.stubEnv("YANDEX_AI_API_KEY", "test-key")
     vi.stubEnv("YANDEX_AI_FOLDER_ID", "test-folder")
-    const uri = "gpt://test-folder/yandexgpt-5.1/latest"
+    const uri = `gpt://test-folder/${model}`
     const fetch = vi.fn(async (url: string, init: RequestInit) => {
       expect(url).toBe("https://ai.api.cloud.yandex.net/v1/chat/completions")
       const headers = new Headers(init.headers)

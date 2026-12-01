@@ -65,6 +65,12 @@
 3. Сохранить текущее назначение `orders.request_split`. Открыть «Процессы ИИ» (AI processes) → «Заказ из запроса» (Order from request) → «Изменить» (Edit). В поле «Шлюз» (Gateway) выбрать Yandex AI Studio. У строки с полным URI `gpt://<folder-id>/yandexgpt-5.1/latest` нажать «Основная» (Primary), затем «Сохранить» (Save). Для чата использовать те же шаги после проверки поддержки вызова инструментов. На стенде использовать синтетические запросы и убедиться, что действующая политика допускает модель.
 4. Пройти обычный сценарий создания заказа из запроса. Сверить разбиение текста, количества, фильтры каталога и строки журнала для `orders.request_split` со шлюзом `yandex`. Для отката восстановить прежний шлюз и модели в том же диалоге или сбросить его, если до переключения действовала модель по умолчанию.
 
+### Testing additional Yandex models
+
+The adapter can call catalog-listed language models that have a metadata entry in [the Yandex catalog mapper](../../src/server/ai/gateways/yandex-ai-studio/catalog.ts). The process dialog filters them by availability, platform model policy and the required capabilities. For example, «Разбор писем» (Email parsing) requires structured output and can list both YandexGPT Pro 5 and Pro 5.1 when both are available. «Разбор изображений» (Image parsing) needs both image input and structured output.
+
+On staging, sync the Yandex catalog, select the compatible model in «Процессы ИИ» (AI processes), then run the ordinary workflow with a test item. Compare the result against the expected fields and confirm the gateway and model in `ai_usage_event`. A process assignment applies platform-wide, so restore the saved assignment after the test if needed.
+
 ### Yandex web search
 
 The YandexGPT Pro 5.1 adapter uses [Responses API with Web Search](https://aistudio.yandex.ru/ru/docs/ai-studio/operations/agents/create-websearch-text-agent) for `chat.web_search` and `clients.enrichment_research`. Assign the gateway and model to both processes independently. The [Responses API permissions](https://aistudio.yandex.ru/ru/docs/ai-studio/api-ref/authentication) apply to the existing Yandex service account and API key. Check that the account and key also have the [Search API role and scope](https://aistudio.yandex.ru/ru/docs/search-api/api-ref/authentication) where required for search.

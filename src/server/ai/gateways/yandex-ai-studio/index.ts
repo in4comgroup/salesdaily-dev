@@ -4,7 +4,7 @@ import { createOpenAICompatible } from "@ai-sdk/openai-compatible"
 import { wrapLanguageModel } from "ai"
 import { z } from "zod"
 import type { AiGatewayAdapter, GatewayConfig } from "@/server/ai/types"
-import { mapCatalogModel } from "./catalog"
+import { getCatalogModelDetails, mapCatalogModel } from "./catalog"
 import { listPro51Prices } from "./pricing"
 import { createYandexWebSearchModel } from "./web-search"
 import { yandexSearchToolRepair } from "./search-tool-repair"
@@ -30,7 +30,7 @@ function credentials(gateway: GatewayConfig) {
   return { authorization: `Api-Key ${apiKey}`, folderId }
 }
 
-function supportsLanguageModel(uri: string, folderId = process.env.YANDEX_AI_FOLDER_ID?.trim()): boolean {
+function isPro51(uri: string, folderId = process.env.YANDEX_AI_FOLDER_ID?.trim()): boolean {
   if (!folderId) return false
   const modelUri = `gpt://${folderId}/${MODEL_NAME}`
   return uri === modelUri || uri === `${modelUri}/latest`
@@ -41,9 +41,12 @@ export const yandexAiStudioAdapter: AiGatewayAdapter = {
   requiresRegisteredModel: true,
   fallbackModelsSupported: false,
   privacyRouting: false,
-  supportsLanguageModel,
+  supportsLanguageModel(modelId) {
+    const folderId = process.env.YANDEX_AI_FOLDER_ID?.trim()
+    return !!folderId && getCatalogModelDetails(modelId, folderId)?.type === "language"
+  },
   webSearchModel: {
-    supports: supportsLanguageModel,
+    supports: isPro51,
     create(modelId, gateway) {
       const { authorization, folderId } = credentials(gateway)
       return createYandexWebSearchModel(modelId, `${BASE_URL}/responses`, authorization, folderId)
@@ -65,16 +68,17 @@ export const yandexAiStudioAdapter: AiGatewayAdapter = {
     if (!result.success) throw new Error("Yandex AI Studio /models: invalid model list")
 
     const models = result.data.data.map((model) => mapCatalogModel(model, folderId))
-    if (!models.some(({ modelId }) => supportsLanguageModel(modelId, folderId))) return models
+    if (!models.some(({ modelId }) => isPro51(modelId, folderId))) return models
     const prices = await listPro51Prices()
     return models.map((model) =>
-      supportsLanguageModel(model.modelId, folderId) ? { ...model, ...prices, webSearch: true } : model,
+      isPro51(model.modelId, folderId) ? { ...model, ...prices, webSearch: true } : model,
     )
   },
 
   languageModel(modelId, gateway) {
     const { authorization, folderId } = credentials(gateway)
-    if (!supportsLanguageModel(modelId, folderId)) {
+    const details = getCatalogModelDetails(modelId, folderId)
+    if (details?.type !== "language") {
       throw new Error(`Unknown Yandex AI Studio model: ${modelId}`)
     }
 
@@ -86,10 +90,13 @@ export const yandexAiStudioAdapter: AiGatewayAdapter = {
         "OpenAI-Project": folderId,
         "x-data-logging-enabled": "false",
       },
-      supportsStructuredOutputs: true,
+      supportsStructuredOutputs: details.structuredOutput === true,
       includeUsage: true,
     })
-    return wrapLanguageModel({ model: provider.languageModel(modelId), middleware: yandexSearchToolRepair })
+    const model = provider.languageModel(modelId)
+    return isPro51(modelId, folderId)
+      ? wrapLanguageModel({ model, middleware: yandexSearchToolRepair })
+      : model
   },
 
   callOptions() {
