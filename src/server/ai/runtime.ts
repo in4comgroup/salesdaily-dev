@@ -6,6 +6,7 @@ import {
   type Output,
   type GenerateTextResult,
   type StreamTextResult,
+  type LanguageModel,
   type ToolSet,
 } from "ai"
 import type { AiProcessKey } from "@/server/ai/processes"
@@ -125,7 +126,12 @@ function prepare(
 ) {
   const { adapter, gateway } = resolved
   let tools: ToolSet | undefined = callerTools
+  let model: LanguageModel | undefined
   for (const cap of ctx.capabilities ?? []) {
+    if (cap === "web_search" && adapter.webSearchModel?.supports(modelId)) {
+      model = adapter.webSearchModel.create(modelId, gateway)
+      continue
+    }
     const capTools = adapter.capabilityTools(cap, { modelId, vendor: resolved.vendor })
     if (!capTools) {
       throw new AiCapabilityUnavailableError(
@@ -150,7 +156,7 @@ function prepare(
     providerOptions[k] = { ...(providerOptions[k] ?? {}), ...v }
   }
   return {
-    model: adapter.languageModel(modelId, gateway),
+    model: model ?? adapter.languageModel(modelId, gateway),
     tools,
     providerOptions,
   }

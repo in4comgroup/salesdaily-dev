@@ -67,9 +67,8 @@ A model is **compatible** with a process when:
 1. its gateway is enabled and the model `is_available`;
 2. `type = 'language'` and, when the adapter defines `supportsLanguageModel`, the adapter can execute the model;
 3. its capabilities include every item in `requires`;
-4. for each capability that needs a vendor tool (today `web_search`), the
-   gateway adapter can supply that tool for this model
-   (`adapter.capabilityTool(cap, model) !== null`, 01 §4);
+4. for `web_search`, the gateway adapter can supply a vendor tool or a
+   dedicated model handle for grounded search;
 5. (optional admin policy, §7) it meets the privacy filter, e.g. ZDR.
 
 Only compatible models can be saved as primary or fallback. The UI may show
@@ -125,13 +124,11 @@ Table grouped by `group`:
 
 ## 6. Vendor tools (web search)
 
-`chat.web_search` and `clients.enrichment_research` need web search. Business
-code asks only for the capability; the gateway adapter returns the vendor's
-native tool for the selected model (01 §4). Today the Vercel adapter supplies
-`google.tools.googleSearch()` for Google models only, so rule 4 of §3 makes
-only Google models compatible for these two processes. When the adapter learns
-another vendor's search tool (or a provider-neutral one), more models become
-compatible — with no change to business code.
+`chat.web_search` and `clients.enrichment_research` request the same
+capability. Vercel supplies Google grounding for eligible Google models.
+YandexGPT Pro 5.1 uses a dedicated model handle for Responses API with
+`web_search`. The two backends return sources through the AI SDK result.
+See the [Yandex staging steps](../../migrate/README.md#yandex-web-search).
 
 ## 7. Admin preferences (policy)
 

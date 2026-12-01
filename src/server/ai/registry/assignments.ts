@@ -207,8 +207,7 @@ function checkCompatible(
   if (policyProblem) return policyProblem
   for (const cap of process.requires) {
     if (cap === "web_search") {
-      // Needs a vendor tool the adapter can supply for this model.
-      if (!adapter.capabilityTools("web_search", model)) {
+      if (!adapter.webSearchModel?.supports(model.modelId) && !adapter.capabilityTools("web_search", model)) {
         return { reason: "no_vendor_tool", capability: cap }
       }
       continue

@@ -21,7 +21,7 @@ import { Output, isStepCount } from "ai"
 import { z } from "zod"
 import { db } from "@/db/drizzle"
 import { client, clientProfile, contact, member } from "@/db/schema"
-import { aiGenerateText } from "@/server/ai/runtime"
+import { aiCallInfo, aiGenerateText } from "@/server/ai/runtime"
 import { getOrgBudgetStatus } from "@/server/ai/budget"
 import { getOrgSetting, setOrgSetting } from "@/server/org-settings"
 import { MARKET_ROLES, MARKET_ROLE_LABELS_RU } from "@/lib/identity/org-profile"
@@ -655,6 +655,11 @@ Write 2–4 short paragraphs of research notes summarising what you found. If mu
         ? [{ url: s.url, title: s.title ?? s.url }]
         : [],
   )
+  const grounded = aiCallInfo(research)?.webSearchGrounded
+  const researchText = grounded === false ? "" : research.text
+  if (!researchText && !siteText) {
+    return { candidates: [], sources, notes: "Поиск не нашёл подтверждённых сведений о компании." }
+  }
 
   // ── Pass 2: structured extraction ───────────────────────────────────
   const extractPrompt = hasKnownUrl
@@ -662,7 +667,7 @@ Write 2–4 short paragraphs of research notes summarising what you found. If mu
 ${knownLines}${constraints}
 
 Research notes from web search (about ${knownUrl} only):
-${research.text || "(no research output)"}
+${researchText || "(no confirmed research output)"}
 ${
   siteText
     ? `
@@ -682,7 +687,7 @@ ${profileInstructions(industries)}`
 ${knownLines}${constraints}
 
 Research notes from web search:
-${research.text || "(no research output)"}
+${researchText || "(no confirmed research output)"}
 
 Based on the research notes, extract up to 3 candidate companies that could be the right match for this CRM record. Sort by confidence (best first). For each candidate, fill every field that the research notes confirm, and use empty strings for fields the research didn't establish. Rate confidence by how well the candidate fits the operator-confirmed parameters and the record's address / contact email. Drop any candidate that contradicts an operator-confirmed parameter — do not return it as a lower-confidence alternative.
 

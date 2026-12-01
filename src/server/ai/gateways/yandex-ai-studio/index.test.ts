@@ -121,7 +121,7 @@ describe("Yandex AI Studio adapter", () => {
     expect(models).toEqual([
       expect.objectContaining({ modelId: legacy.id, name: "YandexGPT Pro 5.1", raw: legacy }),
       expect.objectContaining({
-        modelId: pilot.id, toolCall: true, structuredOutput: true, temperature: true,
+        modelId: pilot.id, toolCall: true, structuredOutput: true, temperature: true, webSearch: true,
         limitContext: 32_768, raw: pilot,
       }),
       expect.objectContaining({ modelId: text.id, name: "Alice AI LLM", limitContext: 65_536, raw: text }),
@@ -157,6 +157,64 @@ describe("Yandex AI Studio adapter", () => {
     }
     expect(yandexAiStudioAdapter.supportsLanguageModel!("gpt://test-folder/yandexgpt-5.1")).toBe(true)
     expect(yandexAiStudioAdapter.supportsLanguageModel!("gpt://test-folder/yandexgpt-5.1/latest")).toBe(true)
+  })
+
+  it.each([true, false])("returns only provider citations and reports search grounding (%s)", async (grounded) => {
+    vi.stubEnv("YANDEX_AI_API_KEY", "test-key")
+    vi.stubEnv("YANDEX_AI_FOLDER_ID", "test-folder")
+    const uri = "gpt://test-folder/yandexgpt-5.1/latest"
+    const fetch = vi.fn(async (url: string, init: RequestInit) => {
+      expect(url).toBe("https://ai.api.cloud.yandex.net/v1/responses")
+      const headers = new Headers(init.headers)
+      expect(headers.get("authorization")).toBe("Api-Key test-key")
+      expect(headers.get("x-project")).toBe("test-folder")
+      expect(headers.get("x-data-logging-enabled")).toBe("false")
+      expect(JSON.parse(String(init.body))).toMatchObject({
+        model: uri,
+        input: [{ role: "system", content: "Research public information." }, { role: "user", content: "Find the release notes." }],
+        tools: [{ type: "web_search" }],
+        tool_choice: "required",
+        temperature: 0,
+        max_tool_calls: 5,
+        store: false,
+      })
+      return Response.json({
+        id: "response-id", model: uri, status: "completed",
+        output: [
+          { type: "web_search_call", status: "completed" },
+          { type: "web_search_call", status: "failed" },
+          { type: "message", content: [{
+            type: "output_text", text: "The release notes are available at https://claimed.example.com.",
+            annotations: [
+              ...(grounded ? [
+                { type: "url_citation", url: "docs.example.com/release", title: "" },
+                { type: "url_citation", url: "https://docs.example.com/release" },
+              ] : []),
+              { type: "url_citation", url: "javascript:alert(1)" },
+            ],
+          }] },
+        ],
+        usage: { input_tokens: 30, output_tokens: 5, input_tokens_details: { cached_tokens: 10 } },
+      })
+    })
+    vi.stubGlobal("fetch", fetch)
+
+    const result = await generateText({
+      model: yandexAiStudioAdapter.webSearchModel!.create(uri, gateway),
+      instructions: "Research public information.",
+      prompt: "Find the release notes.",
+      temperature: 0,
+      maxRetries: 0,
+    })
+
+    expect(fetch).toHaveBeenCalledOnce()
+    expect(result.sources).toEqual(grounded ? [expect.objectContaining({
+      sourceType: "url", url: "https://docs.example.com/release", title: "docs.example.com",
+    })] : [])
+    expect(result.usage).toMatchObject({ inputTokens: 30, outputTokens: 5, inputTokenDetails: { cacheReadTokens: 10 } })
+    expect(yandexAiStudioAdapter.readResult(result, gateway)).toMatchObject({
+      responseId: "response-id", responseModel: uri, webSearchGrounded: grounded, webSearchCount: 1,
+    })
   })
 
   it("fails catalog sync on HTTP errors or malformed responses", async () => {

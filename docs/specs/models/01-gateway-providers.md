@@ -80,7 +80,11 @@ interface AiGatewayAdapter {
   lookupCost?(responseId: string, gw: GatewayConfig): Promise<number | null>   // USD
   fallbackModelsSupported: boolean                // gateway-side model fallback
   // Vendor tools for a capability, for the served model's vendor
-  capabilityTool?(cap: "web_search", model: AiModelRecord): Tool | null
+  capabilityTools(cap: "web_search", model: AiModelRecord): ToolSet | null
+  webSearchModel?: {
+    supports(modelId: string): boolean
+    create(modelId: string, gw: GatewayConfig): LanguageModel
+  }
 }
 
 interface CatalogSource {
@@ -101,7 +105,11 @@ Vercel adapter:
 | `callOptions` | `providerOptions.gateway = { models: fallbacks, tags, user, zeroDataRetention }` |
 | `readResult` | `providerMetadata.gateway.generationId`, routing attempts |
 | `lookupCost` | `getGenerationInfo({ id })` → `totalCost` |
-| `capabilityTool('web_search')` | Google models: `google.tools.googleSearch({})`; other vendors: their native search tool when the gateway supports it, else `null` |
+| `capabilityTools('web_search')` | Google models use `google.tools.googleSearch({})` |
+
+YandexGPT Pro 5.1 uses Chat Completions for ordinary calls. Its
+`webSearchModel` handle uses Responses API for grounded search and returns
+citation URLs, usage and the reported count of completed searches.
 
 Generic `openai-compatible` adapter (future gateways): `createOpenAICompatible
 ({ baseURL: config.baseUrl, apiKey: env[credentials_env] })`; no cost lookup,
@@ -147,8 +155,9 @@ aiStreamText({ process: "chat.assistant", orgId, userId, ...sdkParams })
 system-level calls, which must pass `system: true`). Steps per call:
 
 1. Resolve the process assignment (03) → gateway + primary model + fallbacks.
-2. Adapter builds the `LanguageModel` and `providerOptions`; capability tools
-   (e.g. `webSearch`) are attached via `capabilityTool`.
+2. The adapter builds the `LanguageModel` and `providerOptions`. For web
+   search, the runtime selects a dedicated model handle if supported or
+   attaches the vendor tools from `capabilityTools`.
 3. Call AI SDK core with the caller's params.
 4. If the gateway does not do fallbacks itself, the runtime retries the next
    fallback model on a retryable error.

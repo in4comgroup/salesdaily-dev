@@ -5,11 +5,18 @@ import { z } from "zod"
 import type { AiGatewayAdapter, GatewayConfig } from "@/server/ai/types"
 import { mapCatalogModel } from "./catalog"
 import { listPro51Prices } from "./pricing"
+import { createYandexWebSearchModel } from "./web-search"
 
 const BASE_URL = "https://ai.api.cloud.yandex.net/v1"
 const MODEL_NAME = "yandexgpt-5.1"
 const catalogResponse = z.object({
   data: z.array(z.looseObject({ id: z.string().trim().min(1) })),
+})
+const searchMetadata = z.object({
+  yandex: z.object({
+    webSearchGrounded: z.boolean(),
+    webSearchCount: z.number().int().nonnegative().optional(),
+  }),
 })
 
 function credentials(gateway: GatewayConfig) {
@@ -33,6 +40,13 @@ export const yandexAiStudioAdapter: AiGatewayAdapter = {
   fallbackModelsSupported: false,
   privacyRouting: false,
   supportsLanguageModel,
+  webSearchModel: {
+    supports: supportsLanguageModel,
+    create(modelId, gateway) {
+      const { authorization, folderId } = credentials(gateway)
+      return createYandexWebSearchModel(modelId, `${BASE_URL}/responses`, authorization, folderId)
+    },
+  },
 
   async listCatalog(gateway) {
     const { authorization, folderId } = credentials(gateway)
@@ -52,7 +66,7 @@ export const yandexAiStudioAdapter: AiGatewayAdapter = {
     if (!models.some(({ modelId }) => supportsLanguageModel(modelId, folderId))) return models
     const prices = await listPro51Prices()
     return models.map((model) =>
-      supportsLanguageModel(model.modelId, folderId) ? { ...model, ...prices } : model,
+      supportsLanguageModel(model.modelId, folderId) ? { ...model, ...prices, webSearch: true } : model,
     )
   },
 
@@ -82,13 +96,16 @@ export const yandexAiStudioAdapter: AiGatewayAdapter = {
   },
 
   readResult(result) {
-    const response = (result.finalStep ?? result).response
+    const step = result.finalStep ?? result
+    const response = step.response
+    const search = searchMetadata.safeParse(step.providerMetadata)
     const responseIds = result.steps?.flatMap(({ response: step }) => step?.id ? [step.id] : [])
     return {
       responseId: response?.id,
       responseIds: responseIds?.length ? responseIds : response?.id ? [response.id] : undefined,
       responseModel: response?.modelId,
       providerName: "yandex",
+      ...(search.success ? search.data.yandex : {}),
     }
   },
 

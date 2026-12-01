@@ -65,6 +65,16 @@
 3. Сохранить текущее назначение `orders.request_split`. Открыть «Процессы ИИ» (AI processes) → «Заказ из запроса» (Order from request) → «Изменить» (Edit). В поле «Шлюз» (Gateway) выбрать Yandex AI Studio. У строки с полным URI `gpt://<folder-id>/yandexgpt-5.1/latest` нажать «Основная» (Primary), затем «Сохранить» (Save). Для чата использовать те же шаги после проверки поддержки вызова инструментов. На стенде использовать синтетические запросы и убедиться, что действующая политика допускает модель.
 4. Пройти обычный сценарий создания заказа из запроса. Сверить разбиение текста, количества, фильтры каталога и строки журнала для `orders.request_split` со шлюзом `yandex`. Для отката восстановить прежний шлюз и модели в том же диалоге или сбросить его, если до переключения действовала модель по умолчанию.
 
+### Yandex web search
+
+The YandexGPT Pro 5.1 adapter uses [Responses API with Web Search](https://aistudio.yandex.ru/ru/docs/ai-studio/operations/agents/create-websearch-text-agent) for `chat.web_search` and `clients.enrichment_research`. Assign the gateway and model to both processes independently. The [Responses API permissions](https://aistudio.yandex.ru/ru/docs/ai-studio/api-ref/authentication) apply to the existing Yandex service account and API key. Check that the account and key also have the [Search API role and scope](https://aistudio.yandex.ru/ru/docs/search-api/api-ref/authentication) where required for search.
+
+1. Deploy the adapter and sync the Yandex catalog in «Модели» (Models). Pro 5.1 should show «Поиск в интернете» (Web search).
+2. In «Процессы ИИ» (AI processes), assign YandexGPT Pro 5.1 to «Поиск в интернете (чат)» (Web search for chat) and «Обогащение компаний: поиск» (Company enrichment search).
+3. Use a public query in chat and enrich a test company with a known public website. Check that the links come from returned citations and that the usage events show `gateway_id = yandex` for both process keys. A response without citations is ungrounded. Company enrichment can still use text fetched directly from a known official website.
+
+The usage ledger records token usage and the number of completed search calls when Yandex reports them. The current tariff sync covers ordinary input, cached input and output tokens. Yandex also bills for built-in tool usage, so current estimates can differ from the bill. [AI Studio pricing](https://aistudio.yandex.ru/ru/docs/ai-studio/pricing) · [Billing reconciliation TODO](../todo/yandex-billing-reconciliation.md)
+
 ### Yandex tariff sync
 
 The Pro 5.1 pilot can import public USD list prices for synchronous Chat Completions from [Billing SKU Get](https://yandex.cloud/ru/docs/billing/api-ref/Sku/get). Configure these server environment variables before using «Синхронизировать» (Sync):

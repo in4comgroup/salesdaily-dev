@@ -151,6 +151,11 @@ export interface AiGatewayAdapter {
   listCatalog?(gw: GatewayConfig): Promise<NormalizedModel[]>
   // Standard AI SDK model handle for a model id of this gateway.
   languageModel(modelId: string, gw: GatewayConfig): LanguageModel
+  // Gateways with a separate API for grounded search can supply a dedicated model handle.
+  webSearchModel?: {
+    supports(modelId: string): boolean
+    create(modelId: string, gw: GatewayConfig): LanguageModel
+  }
   // Whether the adapter can execute a catalog-listed language model.
   supportsLanguageModel?(modelId: string): boolean
   // Per-call provider options: fallbacks, attribution, user.
