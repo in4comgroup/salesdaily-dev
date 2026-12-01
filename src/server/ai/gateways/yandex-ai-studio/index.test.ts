@@ -34,31 +34,42 @@ describe("Yandex AI Studio adapter", () => {
     const text = { id: "gpt://test-folder/aliceai-llm/latest", owned_by: "Yandex" }
     const embedding = { id: "emb://test-folder/text-embeddings/latest@version" }
     const other = { id: "other://test-folder/new-model" }
+    const vision = { id: "gpt://test-folder/qwen3.6-35b-a3b" }
+    const image = { id: "art://test-folder/aliceai-image-art-3.0" }
+    const voice = { id: "gpt://test-folder/speech-realtime-max-tts-live/latest" }
     const fetch = vi.fn(async (url: string, init: RequestInit) => {
       expect(url).toBe("https://ai.api.cloud.yandex.net/v1/models")
       const headers = new Headers(init.headers)
       expect(headers.get("authorization")).toBe("Api-Key test-key")
       expect(headers.get("x-project")).toBe("test-folder")
-      return Response.json({ object: "list", data: [legacy, pilot, text, embedding, other] })
+      return Response.json({ object: "list", data: [legacy, pilot, text, embedding, other, vision, image, voice] })
     })
     vi.stubGlobal("fetch", fetch)
 
     const models = await yandexAiStudioAdapter.listCatalog!(gateway)
 
+    await expect(yandexAiStudioAdapter.listCatalog!(gateway)).resolves.toEqual(models)
     expect(models).toEqual([
-      { modelId: legacy.id, name: "yandexgpt/rc", type: "language", raw: legacy },
-      expect.objectContaining({ modelId: pilot.id, structuredOutput: true, raw: pilot }),
-      { modelId: text.id, name: "aliceai-llm/latest", type: "language", raw: text },
-      { modelId: embedding.id, name: "text-embeddings/latest@version", type: "embedding", raw: embedding },
+      expect.objectContaining({ modelId: legacy.id, name: "YandexGPT Pro 5.1", raw: legacy }),
+      expect.objectContaining({
+        modelId: pilot.id, toolCall: true, structuredOutput: true, temperature: true,
+        limitContext: 32_768, raw: pilot,
+      }),
+      expect.objectContaining({ modelId: text.id, name: "Alice AI LLM", limitContext: 65_536, raw: text }),
+      expect.objectContaining({ modelId: embedding.id, type: "embedding", inputModalities: ["text"], raw: embedding }),
       { modelId: other.id, name: "new-model", type: "unknown", raw: other },
+      expect.objectContaining({ modelId: vision.id, inputModalities: ["text", "image"], raw: vision }),
+      expect.objectContaining({ modelId: image.id, type: "image", outputModalities: ["image"], raw: image }),
+      expect.objectContaining({ modelId: voice.id, type: "realtime", limitOutput: 393_216, raw: voice }),
     ])
   })
 
-  it("does not qualify other models or a URI from a different folder", async () => {
+  it("keeps catalog metadata separate from language model execution support", async () => {
     vi.stubEnv("YANDEX_AI_API_KEY", "test-key")
     vi.stubEnv("YANDEX_AI_FOLDER_ID", "test-folder")
     const ids = [
       "gpt://test-folder/yandexgpt/latest",
+      "gpt://test-folder/aliceai-llm-flash",
       "gpt://test-folder/yandexgpt-5.1-custom",
       "gpt://other-folder/yandexgpt-5.1",
     ]
@@ -66,11 +77,17 @@ describe("Yandex AI Studio adapter", () => {
 
     const models = await yandexAiStudioAdapter.listCatalog!(gateway)
     expect(models.map(({ modelId }) => modelId)).toEqual(ids)
+    expect(models[0].structuredOutput).toBe(true)
+    expect(models[1].toolCall).toBe(true)
+    expect(models.slice(2).map(({ toolCall, structuredOutput }) => [toolCall, structuredOutput]))
+      .toEqual([[undefined, undefined], [undefined, undefined]])
     for (const model of models) {
-      expect(model.structuredOutput).toBeUndefined()
+      expect(yandexAiStudioAdapter.supportsLanguageModel!(model.modelId)).toBe(false)
       expect(() => yandexAiStudioAdapter.languageModel(model.modelId, gateway))
         .toThrow("Unknown Yandex AI Studio model")
     }
+    expect(yandexAiStudioAdapter.supportsLanguageModel!("gpt://test-folder/yandexgpt-5.1")).toBe(true)
+    expect(yandexAiStudioAdapter.supportsLanguageModel!("gpt://test-folder/yandexgpt-5.1/latest")).toBe(true)
   })
 
   it("fails catalog sync on HTTP errors or malformed responses", async () => {

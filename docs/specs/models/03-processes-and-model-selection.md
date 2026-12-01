@@ -65,7 +65,7 @@ until the admin changes an assignment.
 A model is **compatible** with a process when:
 
 1. its gateway is enabled and the model `is_available`;
-2. `type = 'language'`;
+2. `type = 'language'` and, when the adapter defines `supportsLanguageModel`, the adapter can execute the model;
 3. its capabilities include every item in `requires`;
 4. for each capability that needs a vendor tool (today `web_search`), the
    gateway adapter can supply that tool for this model

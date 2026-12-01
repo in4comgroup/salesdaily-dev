@@ -2,7 +2,8 @@ import "server-only"
 
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible"
 import { z } from "zod"
-import type { AiGatewayAdapter, GatewayConfig, NormalizedModel } from "@/server/ai/types"
+import type { AiGatewayAdapter, GatewayConfig } from "@/server/ai/types"
+import { mapCatalogModel } from "./catalog"
 
 const BASE_URL = "https://ai.api.cloud.yandex.net/v1"
 const MODEL_NAME = "yandexgpt-5.1"
@@ -19,34 +20,10 @@ function credentials(gateway: GatewayConfig) {
   return { authorization: `Api-Key ${apiKey}`, folderId }
 }
 
-function supportsStructuredOutput(uri: string, folderId: string): boolean {
+function supportsLanguageModel(uri: string, folderId = process.env.YANDEX_AI_FOLDER_ID?.trim()): boolean {
+  if (!folderId) return false
   const modelUri = `gpt://${folderId}/${MODEL_NAME}`
   return uri === modelUri || uri === `${modelUri}/latest`
-}
-
-function mapCatalogModel(raw: { id: string }, folderId: string): NormalizedModel {
-  if (supportsStructuredOutput(raw.id, folderId)) {
-    return {
-      modelId: raw.id,
-      name: "YandexGPT Pro 5.1",
-      vendor: "yandex",
-      type: "language",
-      inputModalities: ["text"],
-      outputModalities: ["text"],
-      structuredOutput: true,
-      limitContext: 32_768,
-      raw,
-    }
-  }
-
-  const [, scheme, modelPath] = /^([a-z][\w+.-]*):\/\/[^/]+\/(.+)$/.exec(raw.id) ?? []
-  const type = { gpt: "language", emb: "embedding", art: "image" } as const
-  return {
-    modelId: raw.id,
-    name: modelPath ?? raw.id,
-    type: scheme === "gpt" || scheme === "emb" || scheme === "art" ? type[scheme] : "unknown",
-    raw,
-  }
 }
 
 export const yandexAiStudioAdapter: AiGatewayAdapter = {
@@ -54,6 +31,7 @@ export const yandexAiStudioAdapter: AiGatewayAdapter = {
   requiresRegisteredModel: true,
   fallbackModelsSupported: false,
   privacyRouting: false,
+  supportsLanguageModel,
 
   async listCatalog(gateway) {
     const { authorization, folderId } = credentials(gateway)
@@ -74,7 +52,7 @@ export const yandexAiStudioAdapter: AiGatewayAdapter = {
 
   languageModel(modelId, gateway) {
     const { authorization, folderId } = credentials(gateway)
-    if (!supportsStructuredOutput(modelId, folderId)) {
+    if (!supportsLanguageModel(modelId, folderId)) {
       throw new Error(`Unknown Yandex AI Studio model: ${modelId}`)
     }
 

@@ -166,6 +166,7 @@ export type Incompatibility =
   | { reason: "unavailable" }
   | { reason: "gateway_unavailable" }
   | { reason: "not_language" }
+  | { reason: "adapter_unsupported" }
   | { reason: "missing_capability"; capability: AiCapability }
   | { reason: "no_vendor_tool"; capability: AiCapability }
   | { reason: "policy_zdr" }
@@ -201,6 +202,7 @@ function checkCompatible(
   if (!model) return { reason: "unknown_model" }
   if (!model.isAvailable) return { reason: "unavailable" }
   if (model.type !== "language") return { reason: "not_language" }
+  if (adapter.supportsLanguageModel?.(model.modelId) === false) return { reason: "adapter_unsupported" }
   const policyProblem = checkPolicy(model, adapter, policy)
   if (policyProblem) return policyProblem
   for (const cap of process.requires) {

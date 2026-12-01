@@ -77,6 +77,7 @@ const PROBLEM_LABELS: Record<string, string> = {
   unavailable: "модель недоступна",
   gateway_unavailable: "шлюз недоступен",
   not_language: "не языковая модель",
+  adapter_unsupported: "модель пока не подключена в шлюзе",
   missing_capability: "нет возможности",
   no_vendor_tool: "шлюз не даёт инструмент",
   policy_zdr: "нарушает правило ZDR",

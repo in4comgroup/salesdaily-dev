@@ -151,6 +151,8 @@ export interface AiGatewayAdapter {
   listCatalog?(gw: GatewayConfig): Promise<NormalizedModel[]>
   // Standard AI SDK model handle for a model id of this gateway.
   languageModel(modelId: string, gw: GatewayConfig): LanguageModel
+  // Whether the adapter can execute a catalog-listed language model.
+  supportsLanguageModel?(modelId: string): boolean
   // Per-call provider options: fallbacks, attribution, user.
   callOptions(input: AiCallOptionsInput, gw: GatewayConfig): AiProviderOptions
   readResult(result: AiResultLike, gw: GatewayConfig): AiResultInfo
