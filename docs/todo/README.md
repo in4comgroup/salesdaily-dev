@@ -2,7 +2,11 @@
 
 Work that is decided but **not scheduled**. Each item names its source in the specs. When an item is scheduled, move it into the spec folder of its topic (`docs/specs/<topic>/`) and delete it here.
 
-Last update: 2026-11-26.
+Last update: 2026-12-01.
+
+## AI billing
+
+- [Yandex AI Studio billing reconciliation](yandex-billing-reconciliation.md)
 
 ## Topics engine (`docs/specs/topics/`)
 

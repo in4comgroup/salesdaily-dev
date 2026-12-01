@@ -4,6 +4,7 @@ import { createOpenAICompatible } from "@ai-sdk/openai-compatible"
 import { z } from "zod"
 import type { AiGatewayAdapter, GatewayConfig } from "@/server/ai/types"
 import { mapCatalogModel } from "./catalog"
+import { listPro51Prices } from "./pricing"
 
 const BASE_URL = "https://ai.api.cloud.yandex.net/v1"
 const MODEL_NAME = "yandexgpt-5.1"
@@ -47,7 +48,12 @@ export const yandexAiStudioAdapter: AiGatewayAdapter = {
     const result = catalogResponse.safeParse(await response.json())
     if (!result.success) throw new Error("Yandex AI Studio /models: invalid model list")
 
-    return result.data.data.map((model) => mapCatalogModel(model, folderId))
+    const models = result.data.data.map((model) => mapCatalogModel(model, folderId))
+    if (!models.some(({ modelId }) => supportsLanguageModel(modelId, folderId))) return models
+    const prices = await listPro51Prices()
+    return models.map((model) =>
+      supportsLanguageModel(model.modelId, folderId) ? { ...model, ...prices } : model,
+    )
   },
 
   languageModel(modelId, gateway) {

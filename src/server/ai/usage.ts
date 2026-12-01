@@ -130,8 +130,11 @@ export async function recordUsageEvent(input: RecordUsageInput): Promise<void> {
     const { resolved, info } = input
     const t = tokensOf(input.usage)
     const responseModel = info?.responseModel ?? (input.status === "ok" ? input.requestModel : null)
-    const price = responseModel
-      ? await getModelPrice(resolved.gateway.id, responseModel)
+    // Providers without gateway-side fallbacks can echo a different URI for
+    // the same model. The runtime records the exact catalog ID it invoked.
+    const pricingModel = resolved.adapter.fallbackModelsSupported ? responseModel : input.requestModel
+    const price = pricingModel && t.input != null && t.output != null
+      ? await getModelPrice(resolved.gateway.id, pricingModel)
       : null
     const estimate = estimateCostUsd(t, info?.webSearchCount ?? null, price)
     // Markup in force NOW is stored with the event: a later change of the

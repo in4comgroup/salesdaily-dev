@@ -65,6 +65,19 @@
 3. Сохранить текущее назначение `orders.request_split`. Открыть «Процессы ИИ» (AI processes) → «Заказ из запроса» (Order from request) → «Изменить» (Edit). В поле «Шлюз» (Gateway) выбрать Yandex AI Studio. У строки с полным URI `gpt://<folder-id>/yandexgpt-5.1/latest` нажать «Основная» (Primary), затем «Сохранить» (Save). Для чата использовать те же шаги после проверки поддержки вызова инструментов. На стенде использовать синтетические запросы и убедиться, что действующая политика допускает модель.
 4. Пройти обычный сценарий создания заказа из запроса. Сверить разбиение текста, количества, фильтры каталога и строки журнала для `orders.request_split` со шлюзом `yandex`. Для отката восстановить прежний шлюз и модели в том же диалоге или сбросить его, если до переключения действовала модель по умолчанию.
 
+### Yandex tariff sync
+
+The Pro 5.1 pilot can import public USD list prices for synchronous Chat Completions from [Billing SKU Get](https://yandex.cloud/ru/docs/billing/api-ref/Sku/get). Configure these server environment variables before using «Синхронизировать» (Sync):
+
+- `YANDEX_AI_BILLING_AUTHORIZED_KEY` holds the authorized service account key JSON with `id`, `service_account_id` and `private_key`. Keep it in the server secret store. The sync exchanges a signed JWT for a fresh IAM token. [Yandex IAM instructions](https://yandex.cloud/ru/docs/iam/operations/iam-token/create-for-sa)
+- `YANDEX_AI_PRO_51_SKUS` holds a JSON object with `input`, `output` and `cacheRead` entries. Each entry contains the SKU `id`, its exact `pricingUnit` from Billing, and the number of tokens represented by one unit in `tokensPerUnit`. Use [SKU List](https://yandex.cloud/ru/docs/billing/api-ref/Sku/list) to identify the meters for synchronous Pro 5.1. Copy the same SKU into multiple entries if Billing uses one meter for those token types.
+
+Use the model's service ID from [Service List](https://yandex.cloud/ru/docs/billing/api-ref/Service/list) to filter SKU List by `serviceId` when needed. After syncing, compare the input, output and cache rates in the model card against the USD tab of the public synchronous pricing table.
+
+If both settings are absent, catalog sync imports model metadata only. If pricing is configured and the tariff lookup fails, the sync reports the error and keeps the existing model records. On success, «Модели» (Models) shows the imported rates per million tokens, and new calls with token usage contribute an estimate to the usage report and organization limits. The rates are USD list-price estimates. A RUB or KZT account may be charged different local rates. [Yandex tariffs](https://aistudio.yandex.ru/ru/docs/ai-studio/pricing)
+
+Actual Yandex charges and their reconciliation are tracked in [the billing TODO](../todo/yandex-billing-reconciliation.md).
+
 ### Отключение Vercel на тестовом стенде
 
 В «Модели» выбрать Yandex AI Studio и нажать «Настройки шлюза» → «Сделать шлюзом по умолчанию» (Set as default). Затем выбрать Vercel AI Gateway и нажать «Настройки шлюза» → «Выключить шлюз» (Disable gateway). Смена шлюза по умолчанию применяется к процессам без явного назначения. В «Процессы ИИ» выбрать шлюз и совместимую модель для каждого сценария, который нужен на стенде. Явные назначения выключенного шлюза и процессы без совместимой модели будут недоступны до перенастройки. Для отката включить прежний шлюз, вернуть его по умолчанию и при необходимости восстановить назначения процессов.

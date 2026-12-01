@@ -51,16 +51,22 @@ fly; a daily rollup table is added only if the queries get slow.
 ## 3. Cost estimate (immediate)
 
 ```
-cost = input_tokens        × cost_input       / 1e6
+cost = uncached_input_tokens × cost_input     / 1e6
      + output_tokens       × cost_output      / 1e6
      + cache_read_tokens   × cost_cache_read  / 1e6
      + cache_write_tokens  × cost_cache_write / 1e6
      + web_search_count    × cost_web_search  / 1000   (unit to verify)
 ```
 
-Uses the prices of `response_model` at the time of the call. Tiered prices
-(by context length) and service tiers are ignored in the estimate; that is why
-§4 exists.
+Uncached input excludes cache reads and writes. The estimate uses the prices of
+`response_model` when the gateway can select a fallback.
+When the application selects the model, it uses the catalog ID sent in the
+request. This also covers a provider echoing an equivalent URI. Tiered prices
+and service tiers are outside this estimate.
+
+For YandexGPT Pro 5.1, the [catalog sync setup](../../migrate/README.md#yandex-tariff-sync)
+imports USD list prices for standard input, cached input and output tokens.
+Both reporting and organization limits use the resulting estimate for new calls.
 
 Known gap: grounded web search is billed per request, not per token. If the
 web-search count cannot be read from the result, the estimate is too low for
@@ -77,6 +83,9 @@ Disabled gateways are skipped. Their recorded estimates remain available for rep
   failed attempts the event keeps only the estimate.
 - Statistics use `coalesce(cost_actual_usd, cost_estimate_usd)` and show how
   many events are still estimates.
+
+Yandex runs use the estimate. Billing reconciliation is tracked in
+[the Yandex billing TODO](../../todo/yandex-billing-reconciliation.md).
 
 ## 5. Statistics (admin)
 

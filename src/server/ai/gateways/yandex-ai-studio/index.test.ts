@@ -1,5 +1,6 @@
+import { constants, generateKeyPairSync, verify } from "node:crypto"
 import { generateText, Output } from "ai"
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { z } from "zod"
 import type { GatewayConfig } from "@/server/ai/types"
 import { yandexAiStudioAdapter } from "./index"
@@ -20,12 +21,80 @@ const gateway = {
   updatedAt: new Date(0),
 } satisfies GatewayConfig
 
+beforeEach(() => {
+  vi.stubEnv("YANDEX_AI_BILLING_AUTHORIZED_KEY", undefined)
+  vi.stubEnv("YANDEX_AI_PRO_51_SKUS", undefined)
+})
+
 afterEach(() => {
   vi.unstubAllEnvs()
   vi.unstubAllGlobals()
 })
 
 describe("Yandex AI Studio adapter", () => {
+  it("imports the current USD tariffs for Pro 5.1 using Billing SKU Get", async () => {
+    vi.stubEnv("YANDEX_AI_API_KEY", "test-key")
+    vi.stubEnv("YANDEX_AI_FOLDER_ID", "test-folder")
+    const { privateKey, publicKey } = generateKeyPairSync("rsa", { modulusLength: 2048 })
+    vi.stubEnv("YANDEX_AI_BILLING_AUTHORIZED_KEY", JSON.stringify({
+      id: "test-key-id",
+      service_account_id: "test-account",
+      private_key: `PLEASE DO NOT REMOVE THIS LINE! Test header\n${privateKey.export({ type: "pkcs8", format: "pem" })}`,
+    }))
+    const meter = (id: string) => ({ id, pricingUnit: "1000 tokens", tokensPerUnit: 1000 })
+    vi.stubEnv("YANDEX_AI_PRO_51_SKUS", JSON.stringify({
+      input: meter("input-meter"), output: meter("output-meter"), cacheRead: meter("cached-meter"),
+    }))
+    const uri = "gpt://test-folder/yandexgpt-5.1"
+    const other = "gpt://test-folder/aliceai-llm"
+    const meterPrices = { "input-meter": "0.006", "output-meter": "0.012", "cached-meter": "0.003" }
+    const pricingVersion = (type: string, effectiveTime: string, unitPrice: string) => ({
+      type, effectiveTime, pricingExpressions: [{
+        rates: [{ currency: "USD", startPricingQuantity: "0", unitPrice }],
+      }],
+    })
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
+      if (url.endsWith("/models")) return Response.json({ data: [{ id: uri }, { id: `${uri}/latest` }, { id: other }] })
+      if (url.endsWith("/iam/v1/tokens")) {
+        expect(init.method).toBe("POST")
+        const [header, claims, signature] = JSON.parse(String(init.body)).jwt.split(".")
+        expect(JSON.parse(Buffer.from(header, "base64url").toString())).toMatchObject({
+          kid: "test-key-id", alg: "PS256",
+        })
+        expect(JSON.parse(Buffer.from(claims, "base64url").toString())).toMatchObject({
+          iss: "test-account", aud: url,
+        })
+        expect(verify("sha256", Buffer.from(`${header}.${claims}`), {
+          key: publicKey,
+          padding: constants.RSA_PKCS1_PSS_PADDING,
+          saltLength: constants.RSA_PSS_SALTLEN_DIGEST,
+        }, Buffer.from(signature, "base64url"))).toBe(true)
+        return Response.json({ iamToken: "test-iam-token" })
+      }
+
+      const request = new URL(url)
+      const id = request.pathname.split("/").at(-1) as keyof typeof meterPrices
+      expect(request.origin).toBe("https://billing.api.cloud.yandex.net")
+      expect(request.searchParams.get("currency")).toBe("USD")
+      expect(new Headers(init.headers).get("authorization")).toBe("Bearer test-iam-token")
+      return Response.json({
+        id, pricingUnit: "1000 tokens",
+        pricingVersions: [
+          pricingVersion("STREET_PRICE", "2020-01-01T00:00:00Z", "0.999"),
+          pricingVersion("STREET_PRICE", "2021-01-01T00:00:00Z", meterPrices[id]),
+          pricingVersion("CONTRACT_PRICE", "2022-01-01T00:00:00Z", "0.001"),
+          pricingVersion("STREET_PRICE", "9999-01-01T00:00:00Z", "9"),
+        ],
+      })
+    }))
+
+    await expect(yandexAiStudioAdapter.listCatalog!(gateway)).resolves.toEqual([
+      expect.objectContaining({ modelId: uri, costInput: 6, costOutput: 12, costCacheRead: 3 }),
+      expect.objectContaining({ modelId: `${uri}/latest`, costInput: 6, costOutput: 12, costCacheRead: 3 }),
+      expect.not.objectContaining({ costInput: expect.anything() }),
+    ])
+  })
+
   it("imports every provider model under its catalog ID", async () => {
     vi.stubEnv("YANDEX_AI_API_KEY", "test-key")
     vi.stubEnv("YANDEX_AI_FOLDER_ID", "test-folder")
