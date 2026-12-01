@@ -1,5 +1,5 @@
 import { constants, generateKeyPairSync, verify } from "node:crypto"
-import { generateText, Output } from "ai"
+import { generateText, isStepCount, Output, streamText, tool } from "ai"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { z } from "zod"
 import type { GatewayConfig } from "@/server/ai/types"
@@ -32,6 +32,59 @@ afterEach(() => {
 })
 
 describe("Yandex AI Studio adapter", () => {
+  it.each([
+    ["Найди в интернете официальный журнал изменений Yandex AI Studio. Назови дату.", "официальный журнал изменений Yandex AI Studio", "repaired"],
+    ["Покажи пример вызова searchWeb для журнала изменений.", "журнал изменений", "text"],
+    ["Найди в интернете официальный журнал изменений Yandex AI Studio.", "другая организация", "text"],
+    ["Найди в интернете документацию Yandex AI Studio.", "документацию Yandex AI Studio", "native"],
+  ] as const)("handles the search output for %s", async (prompt, query, behavior) => {
+    vi.stubEnv("YANDEX_AI_API_KEY", "test-key")
+    vi.stubEnv("YANDEX_AI_FOLDER_ID", "test-folder")
+    const uri = "gpt://test-folder/yandexgpt-5.1"
+    const block = `\x60\x60\x60python\nsearchWeb(query=${JSON.stringify(query)})\n\x60\x60\x60`
+    const execute = vi.fn(async () => ({ grounded: true, findings: "Release notes" }))
+    const fetch = vi.fn(async (_url: string, init: RequestInit) => {
+      const request = JSON.parse(String(init.body))
+      const followup = request.messages.some(({ role }: { role: string }) => role === "tool")
+      const nativeCall = !followup && behavior === "native"
+      const text = followup ? "Вот найденный журнал изменений." : block
+      const deltas = nativeCall
+        ? [{ tool_calls: [{
+          index: 0, id: "native-tool", type: "function",
+          function: { name: "searchWeb", arguments: JSON.stringify({ query }) },
+        }] }]
+        : [text.slice(0, 7), text.slice(7, 24), text.slice(24)].map((content) => ({ content }))
+      const chunks = [
+        ...deltas.map((delta) => ({
+          id: "completion", model: uri, choices: [{ index: 0, delta, finish_reason: null }],
+        })),
+        {
+          id: "completion", model: uri,
+          choices: [{ index: 0, delta: {}, finish_reason: nativeCall ? "tool_calls" : "stop" }],
+          usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+        },
+      ]
+      return new Response(chunks.map((chunk) => `data: ${JSON.stringify(chunk)}\n\n`).join("") + "data: [DONE]\n\n", {
+        headers: { "Content-Type": "text/event-stream" },
+      })
+    })
+    vi.stubGlobal("fetch", fetch)
+
+    const result = streamText({
+      model: yandexAiStudioAdapter.languageModel(uri, gateway),
+      prompt,
+      tools: { searchWeb: tool({ inputSchema: z.object({ query: z.string() }), execute }) },
+      stopWhen: isStepCount(2),
+      maxRetries: 0,
+    })
+
+    const searched = behavior !== "text"
+    expect(await result.text).toBe(searched ? "Вот найденный журнал изменений." : block)
+    expect(fetch).toHaveBeenCalledTimes(searched ? 2 : 1)
+    expect(execute).toHaveBeenCalledTimes(searched ? 1 : 0)
+    if (searched) expect(execute).toHaveBeenCalledWith({ query }, expect.anything())
+  })
+
   it("imports the current USD tariffs for Pro 5.1 using Billing SKU Get", async () => {
     vi.stubEnv("YANDEX_AI_API_KEY", "test-key")
     vi.stubEnv("YANDEX_AI_FOLDER_ID", "test-folder")

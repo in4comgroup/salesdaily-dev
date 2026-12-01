@@ -1,11 +1,13 @@
 import "server-only"
 
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible"
+import { wrapLanguageModel } from "ai"
 import { z } from "zod"
 import type { AiGatewayAdapter, GatewayConfig } from "@/server/ai/types"
 import { mapCatalogModel } from "./catalog"
 import { listPro51Prices } from "./pricing"
 import { createYandexWebSearchModel } from "./web-search"
+import { yandexSearchToolRepair } from "./search-tool-repair"
 
 const BASE_URL = "https://ai.api.cloud.yandex.net/v1"
 const MODEL_NAME = "yandexgpt-5.1"
@@ -87,7 +89,7 @@ export const yandexAiStudioAdapter: AiGatewayAdapter = {
       supportsStructuredOutputs: true,
       includeUsage: true,
     })
-    return provider.languageModel(modelId)
+    return wrapLanguageModel({ model: provider.languageModel(modelId), middleware: yandexSearchToolRepair })
   },
 
   callOptions() {
