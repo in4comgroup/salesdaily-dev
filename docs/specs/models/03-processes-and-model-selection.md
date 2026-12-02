@@ -110,6 +110,9 @@ Table grouped by `group`:
 | Usage (30 d) | Calls, total cost |
 | Status | Warnings for unavailable or incompatible assigned models. The code default is checked when no assignment exists or every assigned model is unusable. |
 
+The admin process table reads assignments from the database on each request,
+so a save or reset is visible when another app instance serves the next request.
+
 «Изменить» (Edit) opens a dialog:
 
 - «Шлюз» (Gateway) starts with the process's current gateway. Selecting an enabled gateway loads its compatible models and clears selections from the previous gateway. Returning to the current gateway restores the saved selections. Save updates the process's gateway and models together.

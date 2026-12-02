@@ -10,7 +10,6 @@ import {
   saveProcessAssignment,
 } from "@/server/ai/registry/assignments"
 import { getAiModelNames, getAiModelRows } from "@/server/ai/registry/models"
-import { getModelPrice } from "@/server/ai/registry/assignments"
 import { costPer1000Calls, processUsageLast30d } from "@/server/ai/usage-stats"
 
 // «Процессы ИИ» (AI processes) tab on /settings. Platform admins only.
@@ -114,7 +113,6 @@ export async function GET(request: NextRequest) {
       const s = byKey.get(p.key)!
       const a = s.assignment
       const u = usage[p.key] ?? null
-      const price = s.gatewayId ? await getModelPrice(s.gatewayId, s.effectiveModelId) : null
       processes.push({
         key: p.key,
         label: p.label,
@@ -138,7 +136,7 @@ export async function GET(request: NextRequest) {
         updatedAt: a?.updatedAt ? new Date(a.updatedAt).toISOString() : null,
         models: Object.fromEntries(names.get(s.gatewayId ?? "") ?? []),
         usage30d: u,
-        costPer1000: costPer1000Calls(u ?? undefined, price),
+        costPer1000: costPer1000Calls(u ?? undefined, s.effectiveModelPrice),
       })
     }
     return NextResponse.json({ processes })

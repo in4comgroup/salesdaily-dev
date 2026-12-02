@@ -358,6 +358,7 @@ export type ProcessStatus = {
   assignment: AiProcessAssignment | null
   gatewayId: string | null
   effectiveModelId: string
+  effectiveModelPrice: ModelPrice | null
   isDefault: boolean
   // Problems with the admin's (or default) choice, for the warning column.
   problems: { modelId: string; problem: Incompatibility }[]
@@ -365,7 +366,8 @@ export type ProcessStatus = {
 }
 
 export async function listProcessStatuses(): Promise<ProcessStatus[]> {
-  const s = await getSnapshot()
+  // The admin list must reflect committed writes from any app instance.
+  const s = await loadSnapshot()
   const out: ProcessStatus[] = []
   for (const p of AI_PROCESSES) {
     const a = s.assignments.get(p.key) ?? null
@@ -399,6 +401,7 @@ export async function listProcessStatuses(): Promise<ProcessStatus[]> {
       assignment: a,
       gatewayId: gatewayId ?? null,
       effectiveModelId: effective,
+      effectiveModelPrice: gatewayId ? s.models.get(gatewayId)?.get(effective)?.price ?? null : null,
       isDefault: !a,
       problems,
       allowedModelIds: p.userSelectable ? allowedModelIdsOf(p, a ?? undefined) : [],

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { aiGateway, aiModel, aiProcessAssignment } from "@/db/schema"
-import { invalidateAiRegistryCache, listCompatibleModelIds, listProcessStatuses } from "./assignments"
+import { invalidateAiRegistryCache, listCompatibleModelIds, listProcessStatuses, resolveProcess } from "./assignments"
 
 const { from } = vi.hoisted(() => ({ from: vi.fn() }))
 vi.mock("@/db/drizzle", () => ({ db: { select: () => ({ from }) } }))
@@ -48,6 +48,20 @@ afterEach(() => {
 })
 
 describe("AI process status", () => {
+  it("reads assignment changes and resets committed by another instance", async () => {
+    mockRegistry({ primaryModelId: primary, fallbackModelIds: [] })
+    await resolveProcess("chat.assistant")
+
+    const updated = await chatStatus({ primaryModelId: fallback, fallbackModelIds: [] })
+    expect(updated).toMatchObject({
+      assignment: { primaryModelId: fallback },
+      effectiveModelId: fallback,
+    })
+
+    const reset = await chatStatus(null)
+    expect(reset).toMatchObject({ assignment: null, isDefault: true })
+  })
+
   it("omits the unused code default when the assigned Yandex model is compatible", async () => {
     const status = await chatStatus({ primaryModelId: primary, fallbackModelIds: [] })
     expect(status).toMatchObject({ effectiveModelId: primary, problems: [] })
