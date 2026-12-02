@@ -79,7 +79,9 @@ The YandexGPT Pro 5.1 adapter uses [Responses API with Web Search](https://aistu
 2. In «Процессы ИИ» (AI processes), assign YandexGPT Pro 5.1 to «Поиск в интернете (чат)» (Web search for chat) and «Обогащение компаний: поиск» (Company enrichment search).
 3. Use a public query in chat and enrich a test company with a known public website. Check that the links come from returned citations and that the usage events show `gateway_id = yandex` for both process keys. A response without citations is ungrounded. Company enrichment can still use text fetched directly from a known official website.
 
-If Pro 5.1 prints a standalone `searchWeb(query="…")` call during an explicit search request, the chat adapter can recover it when the query matches the start of the requested subject. The normal search tool applies its privacy check, records usage, and returns evidence to the chat.
+If a Yandex model prints a standalone `searchWeb(query="…")` call during an explicit search request, the adapter can recover it when the query matches the start of the requested subject. The normal search tool applies its privacy check, records usage, and returns evidence to the chat.
+
+The analytics assistant can recover a standalone `{"queryAnalytics": {...}}` answer through its normal read-only tool. The web and Telegram chat share their tool pipeline. Printed CRM lookups and draft requests remain text, and draft changes require user confirmation.
 
 The usage ledger records token usage and the number of completed search calls when Yandex reports them. The current tariff sync covers ordinary input, cached input and output tokens. Yandex also bills for built-in tool usage, so current estimates can differ from the bill. [AI Studio pricing](https://aistudio.yandex.ru/ru/docs/ai-studio/pricing) · [Billing reconciliation TODO](../todo/yandex-billing-reconciliation.md)
 

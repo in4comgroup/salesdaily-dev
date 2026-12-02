@@ -34,6 +34,7 @@ afterEach(() => {
 describe("Yandex AI Studio adapter", () => {
   it.each([
     ["Найди в интернете официальный журнал изменений Yandex AI Studio. Назови дату.", "официальный журнал изменений Yandex AI Studio", "repaired"],
+    ["Найди в интернете официальный журнал изменений Yandex AI Studio.", "официальный журнал изменений Yandex AI Studio", "json"],
     ["Покажи пример вызова searchWeb для журнала изменений.", "журнал изменений", "text"],
     ["Найди в интернете официальный журнал изменений Yandex AI Studio.", "другая организация", "text"],
     ["Найди в интернете документацию Yandex AI Studio.", "документацию Yandex AI Studio", "native"],
@@ -41,7 +42,9 @@ describe("Yandex AI Studio adapter", () => {
     vi.stubEnv("YANDEX_AI_API_KEY", "test-key")
     vi.stubEnv("YANDEX_AI_FOLDER_ID", "test-folder")
     const uri = "gpt://test-folder/yandexgpt-5.1"
-    const block = `\x60\x60\x60python\nsearchWeb(query=${JSON.stringify(query)})\n\x60\x60\x60`
+    const block = behavior === "json"
+      ? `\x60\x60\x60json\n${JSON.stringify({ searchWeb: { query } })}\n\x60\x60\x60`
+      : `\x60\x60\x60python\nsearchWeb(query=${JSON.stringify(query)})\n\x60\x60\x60`
     const execute = vi.fn(async () => ({ grounded: true, findings: "Release notes" }))
     const fetch = vi.fn(async (_url: string, init: RequestInit) => {
       const request = JSON.parse(String(init.body))

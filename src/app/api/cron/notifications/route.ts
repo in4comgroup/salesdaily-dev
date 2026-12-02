@@ -25,7 +25,8 @@ export async function GET(request: NextRequest) {
   try {
     const result = await runAllNotificationChecks(new Date())
     console.log("[cron/notifications]", JSON.stringify(result))
-    return NextResponse.json({ ok: true, ...result })
+    const ok = result.failedOrgs === 0 && result.checkErrors === 0 && result.purged !== null
+    return NextResponse.json({ ok, ...result }, { status: ok ? 200 : 500 })
   } catch (error) {
     console.error("[cron/notifications] failed:", error)
     const message = error instanceof Error ? error.message : "Notification checks failed"

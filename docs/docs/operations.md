@@ -162,7 +162,10 @@ are not needed to build a DB.
 
 ## Deployment (Vercel)
 
-- Hosting is Vercel. The user deploys; never push or deploy from automation.
+- Vercel uses scheduled GET requests. The Kubernetes development deployment
+  uses the supplied CronJobs and synchronous POST requests. See the
+  [background job rollout](../deploy/README.md#enable-v2-background-jobs).
+- The user controls deployments.
 - `next.config.ts` wraps the config with `withWorkflow()` (Vercel Workflow SDK).
   Routes under `src/app/.well-known/workflow/` are generated at build and
   git-ignored.
@@ -171,7 +174,7 @@ are not needed to build a DB.
   pushes — spec `docs/specs/topics/`) and `/api/cron/notifications`
   (notification checks for every org + held Telegram copies — spec
   `docs/specs/notifications/`); all three are mirrored in
-  `src/server/orchestration/config.ts` — change both together. **A cron more
+  `src/server/orchestration/config.ts` and `deploy/k8s/cronjobs.yaml`. **A cron more
   often than daily needs the Vercel Pro plan; a Hobby deployment with it is
   rejected.** By design topics run hourly (`0 * * * *`) and notifications at
   `15 * * * *`. The test deployment is on Vercel Hobby, so since 2026-11-18

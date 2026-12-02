@@ -33,8 +33,8 @@ Node-only packages `imapflow`, `mailparser`, `node-ical`, `exceljs` are listed i
 | `src/app/(protected)/` | Session required (checked in `layout.tsx`, redirect to `/sign-in`) | All product pages. The layout mounts the sidebar and the global AI chat panel once, and gives every client component the org time (`OrgTimeProvider` → `useOrgTime()`: org time zone + default task due time, server `loadOrgTime`; 2026-11-26). |
 | `src/app/o/[token]` | Public, token is the authorization | Guest order review and confirmation. |
 | `src/app/api/webhooks/telegram/[sourceId]` | Public, path id + secret header are the authorization | Telegram bot webhook. One router (`src/server/telegram/router.ts`): button presses, commands (`/start <code>` staff binding, `/stop`, `/new`, `/help`), a bound member's private message → the AI chat over Telegram (when the owner switched it on), everything else → ingest of private-chat and group messages: text, voice notes and files (parsed as attachments; specs `docs/specs/telegram/`, `docs/specs/ai-chat-telegram/`). |
-| `src/app/api/cron/daily` | Bearer `CRON_SECRET`, required in every environment | Starts the daily pipeline workflow. |
-| `src/app/api/cron/topics`, `api/cron/notifications` | Same Bearer `CRON_SECRET` | Topics run (with Telegram topic pushes); notification checks + Telegram copies held back outside working hours + clean-up of expired notifications. Hourly by design; daily on the test deployment. |
+| `src/app/api/cron/daily` | Bearer `CRON_SECRET`, required in every environment | GET queues the Vercel workflow. POST returns the daily pipeline's outcome after execution. |
+| `src/app/api/cron/topics`, `/api/cron/notifications` | Same Bearer `CRON_SECRET` | Topics GET queues the Vercel workflow. Topics POST and either notification method return after execution. The test schedule runs daily. |
 | `src/app/api/invitations/[id]`, `api/invitations/check` | Public | Invitation lookup and "has pending invite" check. |
 | `src/app/api/**` (all other routes) | Session required; most need an active org | JSON API used by the UI. |
 
@@ -127,10 +127,10 @@ Documented exceptions to "one org only":
 ## Background pipeline
 
 ```
-Vercel Cron (03:00 UTC, vercel.ts)
-  → GET /api/cron/daily            (checks Bearer CRON_SECRET in every environment)
-  → start(dailyPipelineWorkflow)   (src/workflows/daily-pipeline.workflow.ts, Vercel Workflow SDK)
-  → runDailyPipeline({trigger})    (src/server/orchestration/daily-pipeline.ts, engine-agnostic)
+Vercel Cron → GET /api/cron/daily → start(dailyPipelineWorkflow)
+Kubernetes CronJob → POST /api/cron/daily → wait for the pipeline outcome
+Both routes check Bearer CRON_SECRET and run the same pipeline at 03:00 UTC
+  → runDailyPipeline({trigger})    (src/server/orchestration/daily-pipeline.ts)
        0. syncAllModelCatalogs()   AI model catalog + prices; reconcileUsageCosts() exact costs;
           ingestDueChatThreads()   AI chat segments → «AI Chat» source items;
           purgeChatThreads()       chats with no message for 90 days / deleted ≥ 2 days ago;
@@ -155,19 +155,20 @@ Vercel Cron (03:00 UTC, vercel.ts)
   scheduler means replacing that file and the cron route.
 - Admins can run the same pipeline synchronously with `POST /api/admin/pipeline/run`
   and read run history with `GET /api/admin/pipeline/stats`.
-- The cron expression is duplicated in `vercel.ts` and
-  `src/server/orchestration/config.ts`; keep them equal.
+- The active schedules are mirrored in `vercel.ts`,
+  `src/server/orchestration/config.ts`, and `deploy/k8s/cronjobs.yaml`.
 - Topics run (`/api/cron/topics`, `runTopicsPipeline`) and notification
   checks (`/api/cron/notifications`) are hourly by design (`0 * * * *`,
   `15 * * * *`). A sub-daily cron needs the Vercel Pro plan, so the test
-  deployment on Vercel Hobby runs them once a day since 2026-11-18:
-  `0 8 * * *` and `0 9 * * *` (UTC). Until they are back to hourly
+  deployment on Vercel Hobby runs them once a day since 2026-11-18.
+  Kubernetes uses the same schedules, `0 8 * * *` and `0 9 * * *` (UTC).
+  Until they are back to hourly
   (`docs/todo/README.md` D8), signals, topics, Telegram pushes and
   notification checks run once a day.
 
 Discovery of companies and contacts (no LLM, it reads the parsed metadata)
 runs on a button («Найти в источниках») and, since 2026-11-24, also
-automatically after the daily parse and the hourly topics intake for orgs with
+automatically after the daily parse and the scheduled topics intake for orgs with
 the org setting `discovery.autoApply` on (`src/server/discovery-auto.ts`; the
 org owner switches it on Sources → «Управление», a platform admin on
 /settings → «Источники» → «Автоматическая обработка»). The LLM batch web

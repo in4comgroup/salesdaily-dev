@@ -7,7 +7,7 @@ import type { AiGatewayAdapter, GatewayConfig } from "@/server/ai/types"
 import { getCatalogModelDetails, mapCatalogModel } from "./catalog"
 import { listPro51Prices } from "./pricing"
 import { createYandexWebSearchModel } from "./web-search"
-import { yandexSearchToolRepair } from "./search-tool-repair"
+import { yandexToolCallRepair } from "./tool-call-repair"
 
 const BASE_URL = "https://ai.api.cloud.yandex.net/v1"
 const MODEL_NAME = "yandexgpt-5.1"
@@ -93,10 +93,7 @@ export const yandexAiStudioAdapter: AiGatewayAdapter = {
       supportsStructuredOutputs: details.structuredOutput === true,
       includeUsage: true,
     })
-    const model = provider.languageModel(modelId)
-    return isPro51(modelId, folderId)
-      ? wrapLanguageModel({ model, middleware: yandexSearchToolRepair })
-      : model
+    return wrapLanguageModel({ model: provider.languageModel(modelId), middleware: yandexToolCallRepair })
   },
 
   callOptions() {

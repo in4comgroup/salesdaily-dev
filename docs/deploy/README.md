@@ -9,7 +9,7 @@ The existing Kubernetes namespace `salesdaily`, Service `crm`, ingress, PostgreS
 | PostgreSQL client | Implemented with `pg.Pool` and transactional batch writes. Migrations through `0055`, ordered writes and rollback on a failed write were tested on an empty local PostgreSQL 16 instance. The target restore still needs to be exercised. |
 | Object storage | Implemented with path-style S3 access. Supply `S3_ENDPOINT`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` and `S3_BUCKET`. Region defaults to `us-east-1`. Copy and verify the R2 objects before using the target bucket. |
 | AI | Port the v1 Yandex integration to the v2 adapter registry. Register models, prices and process assignments, including overrides in the imported DB. Verify text streaming, tool calls, structured output, search, image/PDF processing, voice and organization budget accounting. Disable features the selected profile cannot serve. |
-| Background jobs | Replace the single-step Vercel workflows for daily and topics with calls to their existing pipelines that await completion. Notifications already runs directly. Ship three Kubernetes CronJobs calling the internal Service with the cron bearer secret. |
+| Background jobs | The three [Kubernetes CronJobs](../../deploy/k8s/cronjobs.yaml) use synchronous POST requests to the internal Service. Vercel GET requests still queue the daily and topics workflows. |
 | Image and release | The Dockerfile builds the v2 standalone server and packages its Drizzle migrations. GitHub Actions publishes to GHCR and deploys the selected image by digest. See the release procedure below. |
 
 Complete these application changes and build the v2 image before taking down v1. The v1 implementation and cluster-specific notes are in the sibling repository under `ru-crm-v1-ap/docs/deploy/`, `deploy/k8s/app/` and `.github/workflows/`.
@@ -101,3 +101,37 @@ Deploy the tested v2 image through the existing app Service and ingress. Start w
 - **Schedules** — enable daily at 03:00 UTC, topics at 08:00 UTC and notifications at 09:00 UTC, matching the current v2 schedules. Configure each CronJob to forbid overlapping runs. Retire the corresponding Vercel schedules if they process the same live sources.
 
 Remove the private transfer directory with the CRM dump after verification. Future schema changes follow the [v2 database migration workflow](../specs/db-migrations/workflow.md).
+
+## Enable v2 background jobs
+
+Deploy the v2 image with the synchronous cron routes first. The app container and jobs both read `CRON_SECRET` from `salesdaily/crm-env`. Ensure this deployment owns scheduling for the sources and recipients it processes.
+
+Validate and apply the manifests. They update the existing `crm-daily-pipeline` and create the topics and notification jobs. All three are suspended on apply.
+
+```bash
+kubectl apply --dry-run=server -f deploy/k8s/cronjobs.yaml
+kubectl apply -f deploy/k8s/cronjobs.yaml
+kubectl -n salesdaily get cronjobs
+```
+
+Run one job at a time to verify the application result while the schedules remain paused.
+
+```bash
+for cron in crm-daily-pipeline crm-topics-pipeline crm-notifications; do
+  job="${cron}-check-$(date +%s)"
+  kubectl -n salesdaily create job "$job" --from="cronjob/$cron" || break
+  kubectl -n salesdaily logs -f "job/$job" --pod-running-timeout=5m || break
+  kubectl -n salesdaily wait --for=condition=complete "job/$job" --timeout=30s || break
+done
+```
+
+The daily and topics responses include the run ID for the corresponding application journal. A non-success pipeline status produces HTTP 500, and topics produces HTTP 409 if another run is still in progress. The notification response includes the organization and check failure counts. Use the job and app logs to diagnose failures before enabling the schedules.
+
+```bash
+for cron in crm-daily-pipeline crm-topics-pipeline crm-notifications; do
+  kubectl -n salesdaily patch cronjob "$cron" --type=merge -p '{"spec":{"suspend":false}}'
+done
+kubectl -n salesdaily get cronjobs
+```
+
+Reapplying the manifest restores `suspend: true`. The current schedules use UTC. Each CronJob has `concurrencyPolicy: Forbid` and a ten-minute starting deadline.
