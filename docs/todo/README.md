@@ -2,7 +2,7 @@
 
 Work that is decided but **not scheduled**. Each item names its source in the specs. When an item is scheduled, move it into the spec folder of its topic (`docs/specs/<topic>/`) and delete it here.
 
-Last update: 2026-12-01.
+Last update: 2026-12-02.
 
 ## AI billing
 
@@ -64,6 +64,8 @@ Scheduled now (not here): the finalization of both Telegram specs — [telegram/
 ## Deployment checklist
 
 Steps to do on the deployed environment, once, when the related code ships.
+
+- [Kubernetes and Yandex cutover checklist](kubernetes-yandex-cutover.md)
 
 | # | Item | What | Source |
 |---|---|---|---|

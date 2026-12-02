@@ -71,6 +71,7 @@ import {
   modelCapabilities,
   type AiCapability,
 } from "@/lib/ai-capabilities"
+import { isLegacyYandexModelUri } from "@/lib/ai-model-uri"
 import type {
   AiGatewayRow,
   AiModelDetail,
@@ -921,6 +922,9 @@ export function AdminAiModels() {
                       <div className="font-medium">
                         {r.name}
                         <StatusBadges isAvailable={r.isAvailable} status={r.status} />
+                        {isLegacyYandexModelUri(r.modelId) && (
+                          <Badge variant="outline" className="ml-2">Устаревший URI</Badge>
+                        )}
                       </div>
                       <div className="font-mono text-xs text-muted-foreground">{r.modelId}</div>
                     </TableCell>

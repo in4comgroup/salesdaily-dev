@@ -56,6 +56,7 @@ import {
   modelCapabilities,
   type AiCapability,
 } from "@/lib/ai-capabilities"
+import { isLegacyYandexModelUri } from "@/lib/ai-model-uri"
 import {
   CapabilityIcons,
   formatDateTime,
@@ -94,7 +95,11 @@ function problemText(p: AdminAiProcess["problems"][number]): string {
 }
 
 function modelName(p: AdminAiProcess, id: string) {
-  return p.models[id]?.name ?? id
+  return modelLabel(id, p.models[id]?.name ?? id)
+}
+
+function modelLabel(id: string, name: string) {
+  return isLegacyYandexModelUri(id) ? `${name} · Устаревший URI` : name
 }
 
 // ── edit dialog ─────────────────────────────────────────────────────────
@@ -200,12 +205,15 @@ function EditProcessDialog({
   // Cheapest first: by cost per 1,000 calls when the process has usage,
   // else by input price (the server's order).
   const models = useMemo(() => {
-    const list = current?.models ?? []
+    const list = (current?.models ?? []).filter(({ modelId }) =>
+      !isLegacyYandexModelUri(modelId) || primary === modelId ||
+      selectedFallbacks.includes(modelId) || selectedAllowed.includes(modelId),
+    )
     if (!current?.hasUsage) return list
     return [...list].sort(
       (a, b) => (a.costPer1000 ?? Infinity) - (b.costPer1000 ?? Infinity),
     )
-  }, [current])
+  }, [current, primary, selectedFallbacks, selectedAllowed])
   const byId = useMemo(() => new Map(models.map((m) => [m.modelId, m])), [models])
   // Saved selections and code defaults can outlive a gateway or catalog change.
   const fallbacks = selectedFallbacks.filter((id) => byId.has(id))
@@ -223,8 +231,8 @@ function EditProcessDialog({
   )
 
   const nameOf = (id: string) =>
-    byId.get(id)?.name ?? (sameGateway ? process?.models[id]?.name : undefined) ?? id
-  const before = process ? byId.get(process.primaryModelId)?.costPer1000 ?? null : null
+    modelLabel(id, byId.get(id)?.name ?? (sameGateway ? process?.models[id]?.name : undefined) ?? id)
+  const before = current?.models.find((m) => m.modelId === process?.primaryModelId)?.costPer1000 ?? null
   const after = byId.get(primary)?.costPer1000 ?? null
   const canSave = !!gatewayId && selectedGateway?.isEnabled !== false && byId.has(primary)
 
@@ -443,13 +451,14 @@ function EditProcessDialog({
                     {visible.map((m) => {
                       const isPrimary = m.modelId === primary
                       const fbIndex = fallbacks.indexOf(m.modelId)
+                      const legacyUri = isLegacyYandexModelUri(m.modelId)
                       return (
                         <TableRow
                           key={m.modelId}
                           className={isPrimary ? "bg-primary/10" : "even:bg-muted/40"}
                         >
                           <TableCell>
-                            <div className="font-medium">{m.name}</div>
+                            <div className="font-medium">{modelLabel(m.modelId, m.name)}</div>
                             <div className="font-mono text-xs text-muted-foreground">
                               {m.modelId}
                             </div>
@@ -486,6 +495,7 @@ function EditProcessDialog({
                                 size="sm"
                                 variant={isPrimary ? "default" : "outline"}
                                 className="h-7"
+                                disabled={legacyUri && !isPrimary}
                                 onClick={() => setAsPrimary(m.modelId)}
                               >
                                 Основная
@@ -496,7 +506,7 @@ function EditProcessDialog({
                                 className="h-7"
                                 disabled={
                                   isPrimary ||
-                                  (fbIndex < 0 && fallbacks.length >= MAX_FALLBACKS)
+                                  (fbIndex < 0 && (legacyUri || fallbacks.length >= MAX_FALLBACKS))
                                 }
                                 onClick={() => toggleFallback(m.modelId)}
                               >
@@ -506,7 +516,7 @@ function EditProcessDialog({
                                 <label className="flex items-center gap-1 text-xs">
                                   <Checkbox
                                     checked={isPrimary || allowed.includes(m.modelId)}
-                                    disabled={isPrimary}
+                                    disabled={isPrimary || (legacyUri && !allowed.includes(m.modelId))}
                                     onCheckedChange={() => toggleAllowed(m.modelId)}
                                   />
                                   польз.
@@ -629,9 +639,9 @@ export function AdminAiProcesses() {
                       const deviates = p.effectiveModelId !== p.primaryModelId
                       return (
                         <TableRow key={p.key}>
-                          <TableCell className="max-w-80">
-                            <div className="flex items-center gap-2 font-medium">
-                              {p.label}
+                          <TableCell className="max-w-80 wrap-anywhere whitespace-normal">
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-1 font-medium">
+                              <span className="min-w-0">{p.label}</span>
                               <Badge variant="outline" className="font-normal">
                                 {p.kind === "background" ? "фоновый" : "интерактивный"}
                               </Badge>

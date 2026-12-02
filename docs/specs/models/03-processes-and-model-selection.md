@@ -116,6 +116,10 @@ Table grouped by `group`:
 - Model picker showing **only compatible models**, with filters (vendor,
   search) and columns: name, vendor, input / output price, context, «≈ $ за
   1 000 вызовов» for this process, capability icons, ZDR.
+- The YandexGPT compatibility URIs `yandexgpt/latest` and `yandexgpt/rc`
+  stay in the model catalog with the label «Устаревший URI» (Legacy URI).
+  The process picker offers the explicit versioned URIs for new selections.
+  Existing primary, fallback, and user-allowed selections can be kept or removed.
 - Sort by estimated cost (default), price, name.
 - «Резервные модели» (Fallbacks): ordered list, max 3, same picker.
 - For the AI chat: «Доступны пользователям» (Allowed for users) multi-select.

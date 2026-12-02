@@ -129,7 +129,7 @@ The daily and topics responses include the run ID for the corresponding applicat
 
 ```bash
 for cron in crm-daily-pipeline crm-topics-pipeline crm-notifications; do
-  kubectl -n salesdaily patch cronjob "$cron" --type=merge -p '{"spec":{"suspend":false}}'
+  kubectl -n salesdaily patch cronjob "$cron" --type=merge -p '{"spec":{"suspend":false}}' || break
 done
 kubectl -n salesdaily get cronjobs
 ```
