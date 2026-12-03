@@ -158,6 +158,8 @@ export interface AiGatewayAdapter {
   }
   // Whether the adapter can execute a catalog-listed language model.
   supportsLanguageModel?(modelId: string): boolean
+  // An adapter can extract PDF text before invoking a structured-output model.
+  extractPdfText?(bytes: Uint8Array, gw: GatewayConfig, options: { zeroDataRetention: boolean }): Promise<string>
   // Per-call provider options: fallbacks, attribution, user.
   callOptions(input: AiCallOptionsInput, gw: GatewayConfig): AiProviderOptions
   readResult(result: AiResultLike, gw: GatewayConfig): AiResultInfo

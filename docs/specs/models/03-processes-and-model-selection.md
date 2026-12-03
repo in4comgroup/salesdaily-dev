@@ -71,6 +71,10 @@ A model is **compatible** with a process when:
    dedicated model handle for grounded search;
 5. (optional admin policy, §7) it meets the privacy filter, e.g. ZDR.
 
+The Yandex adapter satisfies `pdf_input` for `parsing.pdf` by extracting text
+from PDF pages before the model call. Its assigned model must still support
+`structured_output`. A gateway without this preprocessing uses native PDF input.
+
 Only compatible models can be saved as primary or fallback. The UI may show
 incompatible models greyed out with the reason («нет ввода аудио» — no audio
 input).

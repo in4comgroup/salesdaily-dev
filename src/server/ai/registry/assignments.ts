@@ -206,6 +206,7 @@ function checkCompatible(
   const policyProblem = checkPolicy(model, adapter, policy)
   if (policyProblem) return policyProblem
   for (const cap of process.requires) {
+    if (cap === "pdf_input" && process.key === "parsing.pdf" && adapter.extractPdfText) continue
     if (cap === "web_search") {
       if (!adapter.webSearchModel?.supports(model.modelId) && !adapter.capabilityTools("web_search", model)) {
         return { reason: "no_vendor_tool", capability: cap }

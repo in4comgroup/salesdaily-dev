@@ -5,6 +5,7 @@ import { wrapLanguageModel } from "ai"
 import { z } from "zod"
 import type { AiGatewayAdapter, GatewayConfig } from "@/server/ai/types"
 import { getCatalogModelDetails, mapCatalogModel } from "./catalog"
+import { extractPdfTextForYandex } from "./pdf"
 import { listPro51Prices } from "./pricing"
 import { createYandexWebSearchModel } from "./web-search"
 import { yandexToolCallRepair } from "./tool-call-repair"
@@ -44,6 +45,9 @@ export const yandexAiStudioAdapter: AiGatewayAdapter = {
   supportsLanguageModel(modelId) {
     const folderId = process.env.YANDEX_AI_FOLDER_ID?.trim()
     return !!folderId && getCatalogModelDetails(modelId, folderId)?.type === "language"
+  },
+  extractPdfText(bytes, gateway, { zeroDataRetention }) {
+    return extractPdfTextForYandex(bytes, () => credentials(gateway), zeroDataRetention)
   },
   webSearchModel: {
     supports: isPro51,

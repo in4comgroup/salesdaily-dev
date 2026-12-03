@@ -71,6 +71,14 @@ The adapter can call catalog-listed language models that have a metadata entry i
 
 On staging, sync the Yandex catalog, select the compatible model in «Процессы ИИ» (AI processes), then run the ordinary workflow with a test item. Compare the result against the expected fields and confirm the gateway and model in `ai_usage_event`. A process assignment applies platform-wide, so restore the saved assignment after the test if needed.
 
+### Yandex PDF parsing
+
+Select Yandex AI Studio and a structured-output model such as YandexGPT Pro 5.1 for «Разбор PDF» (PDF parsing). The Kubernetes image includes Poppler. For local testing, install `pdfinfo`, `pdftotext`, `pdfseparate`, and `pdfunite` (the `poppler-utils` package on Debian). The existing application limit is 20 MiB per PDF.
+
+Poppler keeps the page order and the text layout. Pages without a readable text layer go to Vision OCR using the gateway credentials and `YANDEX_AI_FOLDER_ID`. For scans, grant the service account `ai.vision.user` and use an API key with the `yc.ai.foundationModels.execute` scope. OCR requests contain at most 10 MB and 200 pages. A single page over the OCR limit fails with its original page number. Transient request errors are retried once. The server waits up to 90 seconds for PDF extraction and OCR. The zero data retention policy prevents sending pages to OCR. [Vision OCR PDF guide](https://aistudio.yandex.ru/ru/docs/vision/operations/ocr/text-detection-pdf)
+
+Test a text PDF with a table, a multi-page scan, a mixed document, and a scan over 10 MB with individually smaller pages. Check page order, table values, Markdown, and metadata. If OCR fails or returns an incomplete batch, the parse fails and the original remains available through the existing file flow. The extracted text and the Markdown response still need to fit the assigned model's context and output limits. The usage ledger records the structured model call. OCR charges are billed separately by Yandex.
+
 ### Yandex web search
 
 The YandexGPT Pro 5.1 adapter uses [Responses API with Web Search](https://aistudio.yandex.ru/ru/docs/ai-studio/operations/agents/create-websearch-text-agent) for `chat.web_search` and `clients.enrichment_research`. Assign the gateway and model to both processes independently. The [Responses API permissions](https://aistudio.yandex.ru/ru/docs/ai-studio/api-ref/authentication) apply to the existing Yandex service account and API key. Check that the account and key also have the [Search API role and scope](https://aistudio.yandex.ru/ru/docs/search-api/api-ref/authentication) where required for search.
