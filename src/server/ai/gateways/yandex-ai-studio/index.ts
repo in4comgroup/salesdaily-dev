@@ -7,6 +7,7 @@ import type { AiGatewayAdapter, GatewayConfig } from "@/server/ai/types"
 import { getCatalogModelDetails, mapCatalogModel, QWEN_VISION_MODEL } from "./catalog"
 import { promptedImageOutput } from "./image-output"
 import { extractPdfTextForYandex } from "./pdf"
+import { transcribeWithSpeechKit } from "./speechkit"
 import { listPro51Prices } from "./pricing"
 import { createYandexWebSearchModel } from "./web-search"
 import { yandexToolCallRepair } from "./tool-call-repair"
@@ -56,6 +57,11 @@ export const yandexAiStudioAdapter: AiGatewayAdapter = {
   supportsPromptedImageOutput: isQwenVision,
   extractPdfText(bytes, gateway, { zeroDataRetention }) {
     return extractPdfTextForYandex(bytes, () => credentials(gateway), zeroDataRetention)
+  },
+  transcribeAudio(bytes, gateway, { zeroDataRetention }) {
+    if (zeroDataRetention) throw new Error("SpeechKit is unavailable under the zero data retention policy")
+    const key = process.env.YANDEX_SPEECHKIT_API_KEY?.trim()
+    return transcribeWithSpeechKit(bytes, key ? `Api-Key ${key}` : credentials(gateway).authorization)
   },
   webSearchModel: {
     supports: isPro51,

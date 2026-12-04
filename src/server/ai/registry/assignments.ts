@@ -207,6 +207,7 @@ function checkCompatible(
   if (policyProblem) return policyProblem
   for (const cap of process.requires) {
     if (cap === "pdf_input" && process.key === "parsing.pdf" && adapter.extractPdfText) continue
+    if (cap === "audio_input" && process.key === "parsing.audio" && adapter.transcribeAudio) continue
     if (cap === "structured_output" && process.key === "parsing.image" && adapter.supportsPromptedImageOutput?.(model.modelId)) continue
     if (cap === "web_search") {
       if (!adapter.webSearchModel?.supports(model.modelId) && !adapter.capabilityTools("web_search", model)) {

@@ -192,10 +192,10 @@ export async function aiGenerateText<
   OUTPUT extends AnyOutput = Output.Output<string, string>,
 >(
   args: AiCallContext & Omit<GenerateParams<TOOLS, OUTPUT>, "model"> & {
-    prepareMessages?: (resolved: ResolvedProcess) => Promise<ModelMessage[]>
+    prepareInput?: (resolved: ResolvedProcess) => Promise<{ messages: ModelMessage[]; output?: OUTPUT }>
   },
 ): Promise<GenerateTextResult<TOOLS, RuntimeContext, OUTPUT>> {
-  const { prepareMessages, ...call } = args
+  const { prepareInput, ...call } = args
   const { ctx, params } = splitContext(call)
   const resolved = await resolveProcess(ctx.process, ctx.requestedModelId)
   await enforceBudget(ctx, resolved)
@@ -205,7 +205,7 @@ export async function aiGenerateText<
     params as unknown as Omit<GenerateParams<TOOLS, OUTPUT>, "model">,
     resolved.assignmentSettings,
   )
-  const messages = await prepareMessages?.(resolved)
+  const prepared = await prepareInput?.(resolved)
 
   // Gateways without their own model fallback: retry the list here.
   const chain = resolved.adapter.fallbackModelsSupported
@@ -225,7 +225,7 @@ export async function aiGenerateText<
       )
       const result = await generateText<TOOLS, RuntimeContext, OUTPUT>({
         ...base,
-        ...(messages ? { messages } : {}),
+        ...prepared,
         model,
         ...(tools ? { tools: tools as TOOLS } : {}),
         providerOptions,

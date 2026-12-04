@@ -79,6 +79,10 @@ For `parsing.image`, the Yandex adapter can also use Qwen3.6 35B. It sends
 the image together with the schema in the system prompt. The application
 validates the response against the same schema as the native path.
 
+For `parsing.audio`, the Yandex adapter satisfies `audio_input` through
+SpeechKit. The assigned model must support `structured_output` and receives
+only the transcript for metadata analysis.
+
 Only compatible models can be saved as primary or fallback. The UI may show
 incompatible models greyed out with the reason («нет ввода аудио» — no audio
 input).

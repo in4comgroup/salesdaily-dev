@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { getAiProcess } from "@/server/ai/processes"
 import { yandexAiStudioAdapter } from "@/server/ai/gateways/yandex-ai-studio"
+import { parseAudioBytes } from "@/server/parsers/audio"
 import { parseImageBytes } from "@/server/parsers/image"
 import { parsePdfBytes } from "@/server/parsers/pdf"
 import { searchWeb } from "@/server/web-search"
@@ -178,4 +179,47 @@ describe("image parsing with Qwen through Yandex", () => {
     await expect(parseImageBytes(input, context)).rejects.toThrow(/response did not match schema/i)
     expect(fetch).toHaveBeenCalledOnce()
   })
+})
+
+it("keeps the SpeechKit transcript and uses the assigned model only for audio metadata", async () => {
+  vi.stubEnv("YANDEX_AI_API_KEY", "test-key")
+  vi.stubEnv("YANDEX_AI_FOLDER_ID", "test-folder")
+  const modelId = "gpt://test-folder/yandexgpt-5.1/latest"
+  const transcribeAudio = vi.fn().mockResolvedValue({
+    durationSeconds: 24,
+    segments: [
+      { speaker: "Speaker 1", startSeconds: 1, durationSeconds: 4, transcript: "Нужно 200 позиций." },
+      { speaker: "Speaker 2", startSeconds: 6, durationSeconds: 3, transcript: "КП отправим до пятницы." },
+    ],
+  })
+  resolveProcess.mockResolvedValue({
+    process: getAiProcess("parsing.audio"), gateway: { id: "yandex" },
+    adapter: { ...yandexAiStudioAdapter, transcribeAudio }, modelId, vendor: "yandex", fallbackModelIds: [],
+    privacy: { zeroDataRetention: false, noPromptTraining: false },
+  })
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
+    expect(url).toBe("https://ai.api.cloud.yandex.net/v1/chat/completions")
+    const body = JSON.parse(String(init.body))
+    expect(body.messages.at(-1)?.content).toContain("Speaker 2: КП отправим до пятницы.")
+    expect(Object.keys(body.response_format.json_schema.schema.properties)).not.toContain("segments")
+    return Response.json({
+      id: "analyzed-audio", model: modelId,
+      choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content: JSON.stringify({
+        language: "ru", summary: "Обсудили коммерческое предложение.", mentions: [], companies: [],
+        products: [], mentionedPeople: [], urls: [],
+      }) } }],
+      usage: { prompt_tokens: 80, completion_tokens: 30, total_tokens: 110 },
+    })
+  }))
+
+  const parsed = await parseAudioBytes({
+    bytes: Buffer.from("example audio"), fileName: "request.m4a", mediaType: "audio/mp4",
+    sourceId: "fixture:audio", sourceSystem: "Files", parentSourceId: null, threadId: null,
+    sourceCreatedAt: null, sourceReceivedAt: null,
+  }, { orgId: "test-org", userId: null })
+  expect(transcribeAudio).toHaveBeenCalledOnce()
+  expect(parsed.transcript).toBe("Speaker 1: Нужно 200 позиций.\nSpeaker 2: КП отправим до пятницы.")
+  expect(parsed.markdown).toContain("**0:06** · *3s* · **Speaker 2**")
+  expect(parsed.metadata).toMatchObject({ durationSeconds: 24, speakerCount: 2 })
+  expect(parsed.parserModel).toBe(modelId)
 })

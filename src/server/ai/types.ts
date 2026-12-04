@@ -141,6 +141,11 @@ export type AiResultLike = {
 // Capabilities that need a vendor tool (02 §4, 03 §6).
 export type AiToolCapability = "web_search"
 
+export type AudioTranscription = {
+  durationSeconds: number
+  segments: { startSeconds: number; durationSeconds: number; speaker: string; transcript: string }[]
+}
+
 // Gateway adapter (01 §4): the ONLY place with gateway / vendor specifics.
 export interface AiGatewayAdapter {
   key: string
@@ -162,6 +167,7 @@ export interface AiGatewayAdapter {
   supportsPromptedImageOutput?(modelId: string): boolean
   // An adapter can extract PDF text before invoking a structured-output model.
   extractPdfText?(bytes: Uint8Array, gw: GatewayConfig, options: { zeroDataRetention: boolean }): Promise<string>
+  transcribeAudio?(bytes: Uint8Array, gw: GatewayConfig, options: { zeroDataRetention: boolean }): Promise<AudioTranscription>
   // Per-call provider options: fallbacks, attribution, user.
   callOptions(input: AiCallOptionsInput, gw: GatewayConfig): AiProviderOptions
   readResult(result: AiResultLike, gw: GatewayConfig): AiResultInfo

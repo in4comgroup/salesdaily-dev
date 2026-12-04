@@ -18,7 +18,7 @@ RUN node scripts/migrations/package.cjs /app/migration-runtime/node_modules
 FROM node:22-bookworm-slim
 WORKDIR /app
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 HOSTNAME=0.0.0.0 PORT=3000
-RUN apt-get update && apt-get install -y --no-install-recommends poppler-utils poppler-data && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg poppler-utils poppler-data && rm -rf /var/lib/apt/lists/*
 COPY --from=builder --chown=1001:1001 /app/.next/standalone ./
 COPY --from=builder --chown=1001:1001 /app/public ./public
 COPY --from=builder --chown=1001:1001 /app/.next/static ./.next/static

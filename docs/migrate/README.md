@@ -83,7 +83,15 @@ Test a text PDF with a table, a multi-page scan, a mixed document, and a scan ov
 
 In «Процессы ИИ» (AI processes), select Yandex AI Studio and assign Qwen3.6 35B to «Разбор изображений» (Image parsing). The adapter sends JPEG or PNG directly to Qwen, asks for JSON in the image parser's existing schema, and validates the response. The existing limit is 5 MiB. [Yandex multimodal requests](https://aistudio.yandex.ru/ru/docs/ai-studio/operations/generation/multimodels-request)
 
-Upload the [synthetic business card](../../src/server/chat/eval/fixtures/cards/card-ru.png) and a JPEG photo without text using «Загрузить файлы» (Upload files) in Sources. Confirm that the parsed Markdown contains the [card's expected text](../../src/server/chat/eval/fixtures/cards.json) or a visual description, the original is downloadable, and «Использование ИИ» (AI usage) shows a successful `parsing.image` call for the assigned Qwen model. For an inline email logo, also verify the decorative-image handling.
+Upload the [synthetic business card](../test_data/card-ru.png) and a JPEG photo without text using «Загрузить файлы» (Upload files) in Sources. Confirm that the parsed Markdown contains the [card's expected text](../../src/server/chat/eval/fixtures/cards.json) or a visual description, the original is downloadable, and «Использование ИИ» (AI usage) shows a successful `parsing.image` call for the assigned Qwen model. For an inline email logo, also verify the decorative-image handling.
+
+### Yandex audio transcription
+
+In «Процессы ИИ» (AI processes), select Yandex AI Studio and assign a structured-output model such as YandexGPT Pro 5.1 to «Расшифровка аудио» (Audio transcription). SpeechKit API v3 transcribes the audio. The assigned model extracts the Russian summary and metadata from the transcript. The application preserves the SpeechKit text, timings, and speaker labels. SpeechKit can distinguish up to two speakers. [Speaker labeling](https://aistudio.yandex.ru/ru/docs/speechkit/stt/speaker-labeling)
+
+Grant the service account `ai.speechkit-stt.user` and use an API key with the `yc.ai.speechkitStt.execute` scope. The adapter uses `YANDEX_SPEECHKIT_API_KEY` when set and otherwise uses the Yandex gateway key. The Kubernetes image includes `ffmpeg` and `ffprobe`, which normalize WAV, MP3, Ogg/Opus and M4A/AAC to mono Ogg/Opus. The upload cap stays at 10 MiB. SpeechKit receives the audio in the request body and the app waits up to 90 seconds for transcription and normalization. A timeout fails the parse. The zero data retention policy prevents sending audio to SpeechKit. SpeechKit recognition is billed separately from model usage. [SpeechKit API](https://aistudio.yandex.ru/ru/docs/speechkit/stt-v3/api-ref/AsyncRecognizer/recognizeFile) · [API key scopes](https://yandex.cloud/en/docs/iam/operations/authentication/manage-api-keys)
+
+Upload [meeting-vector.wav](../test_data/meeting-vector.wav) through «Источники» (Sources) and check the transcript, summary, duration, and `parsing.audio` model usage. Also check a Telegram Ogg/Opus voice note, an M4A recording, and a short conversation with two voices to verify timing and speaker labels.
 
 ### Yandex web search
 

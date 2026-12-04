@@ -119,19 +119,19 @@ ${MENTIONED_PEOPLE_PROMPT}
 For PDFs specifically: the 'author/sender' is whoever you extract into the \`senders\` field (cover page byline, signature line, title-block author). Don't include them in mentionedPeople. Only emit third parties referenced in the document body. When inferring organization from the author's affiliation, only do so if the document itself states the author's company unambiguously (e.g. a letterhead, signature block with affiliation).`,
       ai,
     ),
-    async prepareMessages({ adapter, gateway, privacy }) {
+    async prepareInput({ adapter, gateway, privacy }) {
       const request = `Filename: ${fileName}\n\nExtract the structured metadata and convert the whole document into clean Markdown per the schema.`
       if (adapter.extractPdfText) {
         const pages = await adapter.extractPdfText(bytes, gateway, privacy)
-        return [{
+        return { messages: [{
           role: "user",
           content: `${request}\nPreserve content from every page in order. Page markers delimit the source pages. If a page is marked [No text recognized], say that no text was recognized on that page. Use OCR table data to preserve rows and columns without duplicating text.\n\n${pages}`,
-        }]
+        }] }
       }
-      return [{ role: "user", content: [
+      return { messages: [{ role: "user", content: [
         { type: "text", text: request },
         { type: "file", mediaType: "application/pdf", data: bytes, filename: fileName },
-      ] }]
+      ] }] }
     },
   })
   if (result.finishReason === "length") throw new Error("PDF analysis exceeded the model output limit")
