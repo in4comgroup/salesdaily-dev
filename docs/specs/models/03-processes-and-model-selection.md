@@ -83,6 +83,10 @@ For `parsing.audio`, the Yandex adapter satisfies `audio_input` through
 SpeechKit. The assigned model must support `structured_output` and receives
 only the transcript for metadata analysis.
 
+For `parsing.video`, the Yandex adapter prepares sampled frames and the
+SpeechKit transcript when an audio track is present. Qwen3.6 35B receives
+the frames and uses the same prompt-based JSON validation as image parsing.
+
 Only compatible models can be saved as primary or fallback. The UI may show
 incompatible models greyed out with the reason («нет ввода аудио» — no audio
 input).

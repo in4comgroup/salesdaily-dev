@@ -1,4 +1,4 @@
-# PDF, image, and audio test fixtures
+# PDF, image, audio, and video test fixtures
 
 ## PDF
 
@@ -16,3 +16,8 @@ Both PDFs were generated locally from synthetic data for testing the Yandex PDF 
 ## Audio
 
 [meeting-vector.wav](meeting-vector.wav) is a synthetic voice note from the chat eval. The recording mentions company «Вектор», 200 items, a budget of two million rubles, and a Friday deadline. Expect one speaker, timestamps, and a Russian summary. [Source text](../../src/server/chat/eval/fixtures/voice/meeting-vector.txt)
+
+## Video
+
+- [meeting-vector.mp4](meeting-vector.mp4) shows three title cards (`VECTOR TEST`, `200 ITEMS`, `PROPOSAL BY FRIDAY`) and uses the synthetic WAV above with a delayed audio start. Expect visual Markdown and a linked audio transcript with timestamps on the video timeline.
+- [meeting-vector-silent.mp4](meeting-vector-silent.mp4) uses the same visual track. Expect visual Markdown and a linked audio block with «В видео нет речи» (No speech in the video).

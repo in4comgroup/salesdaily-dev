@@ -8,6 +8,7 @@ import { getCatalogModelDetails, mapCatalogModel, QWEN_VISION_MODEL } from "./ca
 import { promptedImageOutput } from "./image-output"
 import { extractPdfTextForYandex } from "./pdf"
 import { transcribeWithSpeechKit } from "./speechkit"
+import { prepareVideoForYandex } from "./video"
 import { listPro51Prices } from "./pricing"
 import { createYandexWebSearchModel } from "./web-search"
 import { yandexToolCallRepair } from "./tool-call-repair"
@@ -45,6 +46,12 @@ function isQwenVision(uri: string, folderId = process.env.YANDEX_AI_FOLDER_ID?.t
   return uri === modelUri || uri === `${modelUri}/latest`
 }
 
+function speechKitAuthorization(gateway: GatewayConfig, zeroDataRetention: boolean): string {
+  if (zeroDataRetention) throw new Error("SpeechKit is unavailable under the zero data retention policy")
+  const key = process.env.YANDEX_SPEECHKIT_API_KEY?.trim()
+  return key ? `Api-Key ${key}` : credentials(gateway).authorization
+}
+
 export const yandexAiStudioAdapter: AiGatewayAdapter = {
   key: "yandex-ai-studio",
   requiresRegisteredModel: true,
@@ -59,9 +66,10 @@ export const yandexAiStudioAdapter: AiGatewayAdapter = {
     return extractPdfTextForYandex(bytes, () => credentials(gateway), zeroDataRetention)
   },
   transcribeAudio(bytes, gateway, { zeroDataRetention }) {
-    if (zeroDataRetention) throw new Error("SpeechKit is unavailable under the zero data retention policy")
-    const key = process.env.YANDEX_SPEECHKIT_API_KEY?.trim()
-    return transcribeWithSpeechKit(bytes, key ? `Api-Key ${key}` : credentials(gateway).authorization)
+    return transcribeWithSpeechKit(bytes, speechKitAuthorization(gateway, zeroDataRetention))
+  },
+  prepareVideo(bytes, gateway, { zeroDataRetention }) {
+    return prepareVideoForYandex(bytes, () => speechKitAuthorization(gateway, zeroDataRetention))
   },
   webSearchModel: {
     supports: isPro51,

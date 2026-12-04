@@ -93,6 +93,12 @@ Grant the service account `ai.speechkit-stt.user` and use an API key with the `y
 
 Upload [meeting-vector.wav](../test_data/meeting-vector.wav) through «Источники» (Sources) and check the transcript, summary, duration, and `parsing.audio` model usage. Also check a Telegram Ogg/Opus voice note, an M4A recording, and a short conversation with two voices to verify timing and speaker labels.
 
+### Yandex video parsing
+
+In «Процессы ИИ» (AI processes), select Yandex AI Studio and assign Qwen3.6 35B to «Разбор видео» (Video parsing). FFmpeg extracts up to eight timestamped frames from an MP4. Qwen uses the frames and the transcript to produce the visual analysis, summary and metadata. Events between sampled frames may be missed. If the file has an audio track, SpeechKit transcribes it using the same credentials as [audio transcription](#yandex-audio-transcription). Speaker labels and timestamps are kept from SpeechKit and aligned to the video timeline. A file without an audio track skips SpeechKit. The 50 MiB upload cap remains. [Yandex multimodal requests](https://aistudio.yandex.ru/ru/docs/ai-studio/operations/generation/multimodels-request)
+
+Upload [meeting-vector.mp4](../test_data/meeting-vector.mp4) using «Загрузить файлы» (Upload files) in Sources. Expect a visual block describing the three title cards and a linked audio block containing the spoken proposal details. Repeat with [meeting-vector-silent.mp4](../test_data/meeting-vector-silent.mp4). Expect a visual block and an audio block that says «В видео нет речи» (No speech in the video). Confirm that «Использование ИИ» (AI usage) shows a successful `parsing.video` call for Qwen. If video preparation or SpeechKit fails, the parser reports the error before publishing either block.
+
 ### Yandex web search
 
 The YandexGPT Pro 5.1 adapter uses [Responses API with Web Search](https://aistudio.yandex.ru/ru/docs/ai-studio/operations/agents/create-websearch-text-agent) for `chat.web_search` and `clients.enrichment_research`. Assign the gateway and model to both processes independently. The [Responses API permissions](https://aistudio.yandex.ru/ru/docs/ai-studio/api-ref/authentication) apply to the existing Yandex service account and API key. Check that the account and key also have the [Search API role and scope](https://aistudio.yandex.ru/ru/docs/search-api/api-ref/authentication) where required for search.

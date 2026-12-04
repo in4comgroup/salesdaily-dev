@@ -4,6 +4,7 @@ import { yandexAiStudioAdapter } from "@/server/ai/gateways/yandex-ai-studio"
 import { parseAudioBytes } from "@/server/parsers/audio"
 import { parseImageBytes } from "@/server/parsers/image"
 import { parsePdfBytes } from "@/server/parsers/pdf"
+import { parseVideoBytes } from "@/server/parsers/video"
 import { searchWeb } from "@/server/web-search"
 import { aiGenerateText } from "./runtime"
 
@@ -221,5 +222,57 @@ it("keeps the SpeechKit transcript and uses the assigned model only for audio me
   expect(parsed.transcript).toBe("Speaker 1: Нужно 200 позиций.\nSpeaker 2: КП отправим до пятницы.")
   expect(parsed.markdown).toContain("**0:06** · *3s* · **Speaker 2**")
   expect(parsed.metadata).toMatchObject({ durationSeconds: 24, speakerCount: 2 })
+  expect(parsed.parserModel).toBe(modelId)
+})
+
+it.each([true, false])("sends sampled video frames and preserves separate source blocks (speech: %s)", async (hasSpeech) => {
+  vi.stubEnv("YANDEX_AI_API_KEY", "test-key")
+  vi.stubEnv("YANDEX_AI_FOLDER_ID", "test-folder")
+  const modelId = "gpt://test-folder/qwen3.6-35b-a3b"
+  const prepareVideo = vi.fn().mockResolvedValue({
+    durationSeconds: 11,
+    frames: [{ atSeconds: 0, bytes: Buffer.from("first") }, { atSeconds: 9, bytes: Buffer.from("last") }],
+    segments: hasSpeech ? [{
+      startSeconds: 4, durationSeconds: 2, speaker: "Speaker 1", transcript: "Предложение до пятницы.",
+    }] : [],
+  })
+  resolveProcess.mockResolvedValue({
+    process: getAiProcess("parsing.video"), gateway: { id: "yandex" },
+    adapter: { ...yandexAiStudioAdapter, prepareVideo }, modelId, vendor: "alibaba", fallbackModelIds: [],
+    privacy: { zeroDataRetention: false, noPromptTraining: false },
+  })
+  const fetch = vi.fn(async (_url: string, init: RequestInit) => {
+    const body = JSON.parse(String(init.body))
+    const parts = body.messages.at(-1).content
+    expect(parts[0].text.includes("Speaker 1: Предложение до пятницы.")).toBe(hasSpeech)
+    expect(parts[3]).toMatchObject({ type: "text", text: "Frame near 9 seconds" })
+    expect(parts.filter(({ type }: { type: string }) => type === "image_url").map(({ image_url }: { image_url: { url: string } }) => image_url.url)).toEqual([
+      `data:image/jpeg;base64,${Buffer.from("first").toString("base64")}`,
+      `data:image/jpeg;base64,${Buffer.from("last").toString("base64")}`,
+    ])
+    return Response.json({
+      id: "parsed-video", model: modelId,
+      choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content: JSON.stringify({
+        language: "ru", videoSummary: "Карточки с надписями.", videoContent: "На кадрах указано 200 позиций.",
+        audioSummary: "Обсудили срок предложения.", mentions: [], companies: ["Вектор"],
+        products: [], mentionedPeople: [], urls: [],
+      }) } }],
+      usage: { prompt_tokens: 80, completion_tokens: 30, total_tokens: 110 },
+    })
+  })
+  vi.stubGlobal("fetch", fetch)
+  const parsed = await parseVideoBytes({
+    bytes: Buffer.from("example MP4"), fileName: "request.mp4", mediaType: "video/mp4",
+    videoSourceId: "fixture:video", videoParentSourceId: "fixture:mail",
+    audioSourceId: "fixture:video:audio", audioParentSourceId: "fixture:video",
+    sourceSystem: "Files", threadId: null, sourceCreatedAt: null, sourceReceivedAt: null,
+  }, { orgId: "test-org", userId: null })
+  expect(fetch).toHaveBeenCalledOnce()
+  expect(parsed.videoMarkdown).toContain('parent_source_id: "fixture:mail"')
+  expect(parsed.videoMarkdown).toContain("На кадрах указано 200 позиций.")
+  expect(parsed.audioMarkdown).toContain('parent_source_id: "fixture:video"')
+  expect(parsed.audioMarkdown).toContain(hasSpeech ? "**0:04** · *2s* · **Speaker 1**" : "В видео нет речи.")
+  expect(parsed.audioMarkdown.includes("Предложение до пятницы.")).toBe(hasSpeech)
+  expect(parsed.metadata).toMatchObject({ durationSeconds: 11, speakerCount: hasSpeech ? 1 : 0 })
   expect(parsed.parserModel).toBe(modelId)
 })

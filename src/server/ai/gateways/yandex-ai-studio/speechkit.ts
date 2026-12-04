@@ -1,20 +1,18 @@
 import "server-only"
 
-import { execFile } from "node:child_process"
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
-import { promisify } from "node:util"
 import { z } from "zod"
 import type { AudioTranscription } from "@/server/ai/types"
+import { runMediaCommand } from "./media-commands"
 
-const exec = promisify(execFile)
 const SPEECHKIT_URL = "https://stt.api.cloud.yandex.net/stt/v3"
 const OPERATION_URL = "https://operation.api.cloud.yandex.net/operations"
 const MAX_DURATION_SECONDS = 4 * 60 * 60
 const MAX_REQUEST_AUDIO_BYTES = 60_000_000
-const TRANSCRIPTION_TIMEOUT_MS = 90_000
+export const MEDIA_PREPARATION_TIMEOUT_MS = 90_000
 const POLL_DELAY_MS = 2_000
 
 const integer = z.union([z.number(), z.string().regex(/^\d+$/).transform(Number)])
@@ -32,42 +30,37 @@ const event = z.object({
 const envelope = z.looseObject({ result: z.unknown().optional(), error: z.unknown().optional() })
 const operation = z.object({ id: z.string().min(1), done: z.boolean().default(false), error: z.unknown().optional() })
 
-async function normalizeAudio(bytes: Uint8Array, signal: AbortSignal) {
+export async function encodeSpeechAudio(source: string, target: string, signal: AbortSignal) {
+  await runMediaCommand("ffmpeg", [
+    "-nostdin", "-v", "error", "-xerror", "-protocol_whitelist", "file,pipe",
+    "-format_whitelist", "wav,ogg,mp3,mov,aac", "-i", source, "-map", "0:a:0",
+    "-map_metadata", "-1", "-map_metadata:s:a", "-1", "-af", "asetpts=PTS-STARTPTS", "-ac", "1", "-ar", "16000",
+    "-t", String(MAX_DURATION_SECONDS + 1), "-c:a", "libopus", "-b:a", "24k", "-vbr", "off", target,
+  ], signal)
+  const stdout = await runMediaCommand("ffprobe", [
+    "-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", target,
+  ], signal)
+  const durationSeconds = Number(stdout.trim())
+  if (!Number.isFinite(durationSeconds) || durationSeconds <= 0) throw new Error("Audio has no readable duration")
+  // Opus adds a few milliseconds of encoder delay to the container duration.
+  if (durationSeconds > MAX_DURATION_SECONDS + 0.02) throw new Error("Audio exceeds the 4-hour SpeechKit limit")
+  const bytes = await readFile(target)
+  if (bytes.byteLength > MAX_REQUEST_AUDIO_BYTES) throw new Error("Audio exceeds the 60 MB SpeechKit request limit")
+  return { bytes, durationSeconds }
+}
+
+export async function transcribeWithSpeechKit(bytes: Uint8Array, authorization: string): Promise<AudioTranscription> {
+  const signal = AbortSignal.timeout(MEDIA_PREPARATION_TIMEOUT_MS)
   const dir = await mkdtemp(join(tmpdir(), "salesdaily-audio-"))
   try {
     const source = join(dir, "source.audio")
-    const target = join(dir, "speech.ogg")
     await writeFile(source, bytes)
-    const options = {
-      signal, timeout: 30_000, maxBuffer: 64 * 1024, encoding: "utf8" as const,
-      env: { PATH: process.env.PATH, NODE_ENV: process.env.NODE_ENV, LC_ALL: "C" },
-    }
-    try {
-      await exec("ffmpeg", [
-        "-nostdin", "-v", "error", "-xerror", "-protocol_whitelist", "file,pipe",
-        "-format_whitelist", "wav,ogg,mp3,mov,aac", "-i", source, "-map", "0:a:0",
-        "-map_metadata", "-1", "-map_metadata:s:a", "-1", "-ac", "1", "-ar", "16000",
-        "-t", String(MAX_DURATION_SECONDS + 1), "-c:a", "libopus", "-b:a", "24k", "-vbr", "off", target,
-      ], options)
-      const { stdout } = await exec("ffprobe", [
-        "-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", target,
-      ], options)
-      const durationSeconds = Number(stdout.trim())
-      if (!Number.isFinite(durationSeconds) || durationSeconds <= 0) {
-        throw new Error("Audio has no readable duration")
-      }
-      // Opus adds a few milliseconds of encoder delay to the container duration.
-      if (durationSeconds > MAX_DURATION_SECONDS + 0.02) throw new Error("Audio exceeds the 4-hour SpeechKit limit")
-      const audio = await readFile(target)
-      if (audio.byteLength > MAX_REQUEST_AUDIO_BYTES) throw new Error("Audio exceeds the 60 MB SpeechKit request limit")
-      return { bytes: audio, durationSeconds }
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
-        throw new Error("Audio transcription requires FFmpeg and ffprobe on the application server")
-      }
-      if (error instanceof Error && "cmd" in error) throw new Error("Unable to decode the audio with FFmpeg")
-      throw error
-    }
+    const audio = await encodeSpeechAudio(source, join(dir, "speech.ogg"), signal)
+    const segments = await recognizeSpeechAudio(audio.bytes, authorization, signal)
+    return { durationSeconds: audio.durationSeconds, segments }
+  } catch (error) {
+    if (signal.aborted) throw new Error("SpeechKit transcription exceeded the 90-second processing limit")
+    throw error
   } finally {
     await rm(dir, { recursive: true, force: true })
   }
@@ -146,16 +139,14 @@ async function speechKitRequest(url: string, init: RequestInit, signal: AbortSig
   }
 }
 
-export async function transcribeWithSpeechKit(bytes: Uint8Array, authorization: string): Promise<AudioTranscription> {
-  const signal = AbortSignal.timeout(TRANSCRIPTION_TIMEOUT_MS)
+export async function recognizeSpeechAudio(bytes: Buffer, authorization: string, signal: AbortSignal) {
   try {
-    const normalized = await normalizeAudio(bytes, signal)
     const headers = { Authorization: authorization, "x-data-logging-enabled": "false" }
     const request = await speechKitRequest(`${SPEECHKIT_URL}/recognizeFileAsync`, {
       method: "POST",
       headers: { ...headers, "Content-Type": "application/json" },
       body: JSON.stringify({
-        content: normalized.bytes.toString("base64"),
+        content: bytes.toString("base64"),
         recognitionModel: {
           model: "general", audioProcessingType: "FULL_DATA",
           audioFormat: { containerAudio: { containerAudioType: "OGG_OPUS" } },
@@ -183,9 +174,8 @@ export async function transcribeWithSpeechKit(bytes: Uint8Array, authorization: 
     } catch (error) {
       console.warn("[speechkit] Unable to delete recognition result:", error instanceof Error ? error.message : "unknown error")
     }
-    return { durationSeconds: normalized.durationSeconds, segments }
+    return segments
   } catch (error) {
-    if (signal.aborted) throw new Error("SpeechKit transcription exceeded the 90-second processing limit")
     if (error instanceof z.ZodError || error instanceof SyntaxError) throw new Error("Invalid SpeechKit operation response")
     throw error
   }

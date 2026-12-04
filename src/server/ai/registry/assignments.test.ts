@@ -100,12 +100,13 @@ describe("Yandex model picker", () => {
     const pro5 = "gpt://test-folder/yandexgpt-5-pro"
     const flash = "gpt://test-folder/aliceai-llm-flash"
     const qwen = "gpt://test-folder/qwen3.6-35b-a3b"
-    const [email, chat, pdf, images, audio, search] = await Promise.all([
+    const [email, chat, pdf, images, audio, video, search] = await Promise.all([
       listCompatibleModelIds("parsing.email", "yandex"),
       listCompatibleModelIds("chat.assistant", "yandex"),
       listCompatibleModelIds("parsing.pdf", "yandex"),
       listCompatibleModelIds("parsing.image", "yandex"),
       listCompatibleModelIds("parsing.audio", "yandex"),
+      listCompatibleModelIds("parsing.video", "yandex"),
       listCompatibleModelIds("chat.web_search", "yandex"),
     ])
     expect(email.compatible).toEqual([primary, fallback, pro5])
@@ -113,6 +114,7 @@ describe("Yandex model picker", () => {
     expect(pdf.compatible).toEqual([primary, fallback, pro5])
     expect(images.compatible).toEqual([qwen])
     expect(audio.compatible).toEqual([primary, fallback, pro5])
+    expect(video.compatible).toEqual([qwen])
     expect(search.compatible).toEqual([primary, fallback])
   })
 })

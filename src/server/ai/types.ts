@@ -146,6 +146,10 @@ export type AudioTranscription = {
   segments: { startSeconds: number; durationSeconds: number; speaker: string; transcript: string }[]
 }
 
+export type VideoAnalysisInput = AudioTranscription & {
+  frames: { atSeconds: number; bytes: Uint8Array }[]
+}
+
 // Gateway adapter (01 §4): the ONLY place with gateway / vendor specifics.
 export interface AiGatewayAdapter {
   key: string
@@ -168,6 +172,7 @@ export interface AiGatewayAdapter {
   // An adapter can extract PDF text before invoking a structured-output model.
   extractPdfText?(bytes: Uint8Array, gw: GatewayConfig, options: { zeroDataRetention: boolean }): Promise<string>
   transcribeAudio?(bytes: Uint8Array, gw: GatewayConfig, options: { zeroDataRetention: boolean }): Promise<AudioTranscription>
+  prepareVideo?(bytes: Uint8Array, gw: GatewayConfig, options: { zeroDataRetention: boolean }): Promise<VideoAnalysisInput>
   // Per-call provider options: fallbacks, attribution, user.
   callOptions(input: AiCallOptionsInput, gw: GatewayConfig): AiProviderOptions
   readResult(result: AiResultLike, gw: GatewayConfig): AiResultInfo
