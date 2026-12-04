@@ -75,6 +75,10 @@ The Yandex adapter satisfies `pdf_input` for `parsing.pdf` by extracting text
 from PDF pages before the model call. Its assigned model must still support
 `structured_output`. A gateway without this preprocessing uses native PDF input.
 
+For `parsing.image`, the Yandex adapter can also use Qwen3.6 35B. It sends
+the image together with the schema in the system prompt. The application
+validates the response against the same schema as the native path.
+
 Only compatible models can be saved as primary or fallback. The UI may show
 incompatible models greyed out with the reason («нет ввода аудио» — no audio
 input).

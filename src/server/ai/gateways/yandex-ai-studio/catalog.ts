@@ -4,6 +4,8 @@ import type { NormalizedModel } from "@/server/ai/types"
 
 type ModelDetails = Omit<NormalizedModel, "modelId" | "raw">
 
+export const QWEN_VISION_MODEL = "qwen3.6-35b-a3b"
+
 const textModel = { type: "language", inputModalities: ["text"], outputModalities: ["text"] }
 const embeddingModel = { vendor: "yandex", type: "embedding", inputModalities: ["text"] }
 const pro5 = {
@@ -40,7 +42,7 @@ const modelDetails = new Map<string, ModelDetails>([
     ...textModel, vendor: "deepseek", name: "DeepSeek V4.1 Flash",
     limitContext: 524_288, reasoning: true, openWeights: true, toolCall: true,
   }],
-  ["gpt/qwen3.6-35b-a3b", {
+  [`gpt/${QWEN_VISION_MODEL}`, {
     ...textModel, vendor: "alibaba", name: "Qwen3.6 35B", inputModalities: ["text", "image"],
     limitContext: 262_144, reasoning: true, openWeights: true,
   }],

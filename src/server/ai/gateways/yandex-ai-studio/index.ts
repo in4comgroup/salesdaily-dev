@@ -4,7 +4,8 @@ import { createOpenAICompatible } from "@ai-sdk/openai-compatible"
 import { wrapLanguageModel } from "ai"
 import { z } from "zod"
 import type { AiGatewayAdapter, GatewayConfig } from "@/server/ai/types"
-import { getCatalogModelDetails, mapCatalogModel } from "./catalog"
+import { getCatalogModelDetails, mapCatalogModel, QWEN_VISION_MODEL } from "./catalog"
+import { promptedImageOutput } from "./image-output"
 import { extractPdfTextForYandex } from "./pdf"
 import { listPro51Prices } from "./pricing"
 import { createYandexWebSearchModel } from "./web-search"
@@ -37,6 +38,12 @@ function isPro51(uri: string, folderId = process.env.YANDEX_AI_FOLDER_ID?.trim()
   return uri === modelUri || uri === `${modelUri}/latest`
 }
 
+function isQwenVision(uri: string, folderId = process.env.YANDEX_AI_FOLDER_ID?.trim()): boolean {
+  if (!folderId) return false
+  const modelUri = `gpt://${folderId}/${QWEN_VISION_MODEL}`
+  return uri === modelUri || uri === `${modelUri}/latest`
+}
+
 export const yandexAiStudioAdapter: AiGatewayAdapter = {
   key: "yandex-ai-studio",
   requiresRegisteredModel: true,
@@ -46,6 +53,7 @@ export const yandexAiStudioAdapter: AiGatewayAdapter = {
     const folderId = process.env.YANDEX_AI_FOLDER_ID?.trim()
     return !!folderId && getCatalogModelDetails(modelId, folderId)?.type === "language"
   },
+  supportsPromptedImageOutput: isQwenVision,
   extractPdfText(bytes, gateway, { zeroDataRetention }) {
     return extractPdfTextForYandex(bytes, () => credentials(gateway), zeroDataRetention)
   },
@@ -97,7 +105,12 @@ export const yandexAiStudioAdapter: AiGatewayAdapter = {
       supportsStructuredOutputs: details.structuredOutput === true,
       includeUsage: true,
     })
-    return wrapLanguageModel({ model: provider.languageModel(modelId), middleware: yandexToolCallRepair })
+    return wrapLanguageModel({
+      model: provider.languageModel(modelId),
+      middleware: isQwenVision(modelId, folderId)
+        ? [promptedImageOutput, yandexToolCallRepair]
+        : yandexToolCallRepair,
+    })
   },
 
   callOptions() {

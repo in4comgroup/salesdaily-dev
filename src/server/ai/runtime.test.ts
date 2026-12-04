@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { getAiProcess } from "@/server/ai/processes"
 import { yandexAiStudioAdapter } from "@/server/ai/gateways/yandex-ai-studio"
+import { parseImageBytes } from "@/server/parsers/image"
 import { parsePdfBytes } from "@/server/parsers/pdf"
 import { searchWeb } from "@/server/web-search"
 import { aiGenerateText } from "./runtime"
@@ -117,4 +118,64 @@ it("sends extracted PDF text to the assigned Yandex model and keeps the parser r
   expect(parsed.markdown).toContain(markdown)
   expect(parsed.analysis.products).toEqual(["Sample package"])
   expect(parsed.parserModel).toBe(modelId)
+})
+
+describe("image parsing with Qwen through Yandex", () => {
+  const png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNoaGgAAAMEAYFL09IQAAAAAElFTkSuQmCC"
+  const modelId = "gpt://test-folder/qwen3.6-35b-a3b/latest"
+  const input = {
+    bytes: Buffer.from(png, "base64"), fileName: "request.PNG", mediaType: "application/octet-stream",
+    sourceId: "fixture:image", sourceSystem: "Files", parentSourceId: null, threadId: null,
+    sourceCreatedAt: null, sourceReceivedAt: null,
+  }
+  const context = { orgId: "test-org", userId: null }
+
+  function respondWith(content: string) {
+    vi.stubEnv("YANDEX_AI_API_KEY", "test-key")
+    vi.stubEnv("YANDEX_AI_FOLDER_ID", "test-folder")
+    resolveProcess.mockResolvedValue({
+      process: getAiProcess("parsing.image"), gateway: { id: "yandex" }, adapter: yandexAiStudioAdapter,
+      modelId, vendor: "alibaba", fallbackModelIds: [],
+      privacy: { zeroDataRetention: false, noPromptTraining: false },
+    })
+    const fetch = vi.fn(async (url: string, init: RequestInit) => {
+      expect(url).toBe("https://ai.api.cloud.yandex.net/v1/chat/completions")
+      const body = JSON.parse(String(init.body))
+      expect(body.model).toBe(modelId)
+      expect(body.response_format).toBeUndefined()
+      expect(body.messages[0]).toMatchObject({ role: "system", content: expect.stringContaining('"isBoilerplate"') })
+      expect(body.messages.at(-1)).toMatchObject({ role: "user", content: expect.arrayContaining([
+        { type: "image_url", image_url: { url: `data:image/png;base64,${png}` } },
+      ]) })
+      return Response.json({
+        id: "parsed-image", model: modelId,
+        choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content } }],
+        usage: { prompt_tokens: 80, completion_tokens: 30, total_tokens: 110 },
+      })
+    })
+    vi.stubGlobal("fetch", fetch)
+    return fetch
+  }
+
+  it("sends the original image, parses fenced JSON and records the model call", async () => {
+    const contentMarkdown = "Табличка «Образец А», 120 упаковок."
+    const analysis = {
+      isBoilerplate: false, language: "ru", summary: "Фото таблички.", senders: [], recipients: [],
+      mentions: [], companies: [], products: ["Образец А"], mentionedPeople: [], urls: [], contentMarkdown,
+    }
+    const fetch = respondWith(["```json", JSON.stringify(analysis), "```"].join("\n"))
+    const parsed = await parseImageBytes(input, context)
+    expect(fetch).toHaveBeenCalledOnce()
+    expect(parsed.markdown).toContain(contentMarkdown)
+    expect(parsed.analysis.products).toEqual(["Образец А"])
+    expect(parsed.decorative).toBe(false)
+    expect(parsed.parserModel).toBe(modelId)
+    expect(recordUsageEvent).toHaveBeenCalledWith(expect.objectContaining({ status: "ok", requestModel: modelId }))
+  })
+
+  it("rejects output that does not match the image schema", async () => {
+    const fetch = respondWith('{"summary":"Only one field"}')
+    await expect(parseImageBytes(input, context)).rejects.toThrow(/response did not match schema/i)
+    expect(fetch).toHaveBeenCalledOnce()
+  })
 })

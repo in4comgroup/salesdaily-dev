@@ -79,6 +79,12 @@ Poppler keeps the page order and the text layout. Pages without a readable text 
 
 Test a text PDF with a table, a multi-page scan, a mixed document, and a scan over 10 MB with individually smaller pages. Check page order, table values, Markdown, and metadata. If OCR fails or returns an incomplete batch, the parse fails and the original remains available through the existing file flow. The extracted text and the Markdown response still need to fit the assigned model's context and output limits. The usage ledger records the structured model call. OCR charges are billed separately by Yandex.
 
+### Yandex image parsing
+
+In «Процессы ИИ» (AI processes), select Yandex AI Studio and assign Qwen3.6 35B to «Разбор изображений» (Image parsing). The adapter sends JPEG or PNG directly to Qwen, asks for JSON in the image parser's existing schema, and validates the response. The existing limit is 5 MiB. [Yandex multimodal requests](https://aistudio.yandex.ru/ru/docs/ai-studio/operations/generation/multimodels-request)
+
+Upload the [synthetic business card](../../src/server/chat/eval/fixtures/cards/card-ru.png) and a JPEG photo without text using «Загрузить файлы» (Upload files) in Sources. Confirm that the parsed Markdown contains the [card's expected text](../../src/server/chat/eval/fixtures/cards.json) or a visual description, the original is downloadable, and «Использование ИИ» (AI usage) shows a successful `parsing.image` call for the assigned Qwen model. For an inline email logo, also verify the decorative-image handling.
+
 ### Yandex web search
 
 The YandexGPT Pro 5.1 adapter uses [Responses API with Web Search](https://aistudio.yandex.ru/ru/docs/ai-studio/operations/agents/create-websearch-text-agent) for `chat.web_search` and `clients.enrichment_research`. Assign the gateway and model to both processes independently. The [Responses API permissions](https://aistudio.yandex.ru/ru/docs/ai-studio/api-ref/authentication) apply to the existing Yandex service account and API key. Check that the account and key also have the [Search API role and scope](https://aistudio.yandex.ru/ru/docs/search-api/api-ref/authentication) where required for search.

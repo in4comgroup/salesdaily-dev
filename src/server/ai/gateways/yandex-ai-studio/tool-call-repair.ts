@@ -1,6 +1,7 @@
 import "server-only"
 
 import type { LanguageModelMiddleware } from "ai"
+import { unwrapCodeBlock } from "./response-text"
 
 type WrapStream = NonNullable<LanguageModelMiddleware["wrapStream"]>
 type StreamPart = Awaited<ReturnType<Parameters<WrapStream>[0]["doStream"]>>["stream"] extends ReadableStream<infer Part>
@@ -25,12 +26,6 @@ function possibleCall(text: string, toolName: RecoverableTool): boolean {
   }
   if (toolName === "queryAnalytics") return body === ""
   return "searchWeb(".startsWith(body) || body.startsWith("searchWeb(")
-}
-
-function unwrapCodeBlock(text: string): string {
-  const answer = text.trim()
-  const fenced = /^\x60{3}[\w-]*[ \t]*\r?\n([\s\S]+)\r?\n\x60{3}$/.exec(answer)
-  return fenced ? fenced[1].trim() : answer
 }
 
 function parseSearchQuery(text: string, subject: string): string | null {
