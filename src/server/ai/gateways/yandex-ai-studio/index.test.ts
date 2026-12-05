@@ -215,6 +215,11 @@ describe("Yandex AI Studio adapter", () => {
 
     const models = await yandexAiStudioAdapter.listCatalog!(gateway)
     expect(models.map(({ modelId }) => modelId)).toEqual(ids)
+    expect(models).toContainEqual(expect.objectContaining({
+      modelId: "gpt://test-folder/deepseek-v4.1-flash/latest",
+      structuredOutput: true,
+      limitContext: 524_288,
+    }))
     for (const modelId of supported) {
       expect(yandexAiStudioAdapter.supportsLanguageModel!(modelId)).toBe(true)
       expect(yandexAiStudioAdapter.languageModel(modelId, gateway)).toMatchObject({ modelId })
@@ -298,7 +303,7 @@ describe("Yandex AI Studio adapter", () => {
     await expect(yandexAiStudioAdapter.listCatalog!(gateway)).rejects.toThrow("invalid model list")
   })
 
-  it.each(["yandexgpt-5.1/latest", "yandexgpt-5-pro"] as const)("sends structured text requests for %s", async (model) => {
+  it.each(["yandexgpt-5.1/latest", "yandexgpt-5-pro", "deepseek-v4.1-flash/latest"] as const)("sends structured text requests for %s", async (model) => {
     vi.stubEnv("YANDEX_AI_API_KEY", "test-key")
     vi.stubEnv("YANDEX_AI_FOLDER_ID", "test-folder")
     const uri = `gpt://test-folder/${model}`

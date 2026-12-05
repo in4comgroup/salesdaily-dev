@@ -71,6 +71,8 @@ The adapter can call catalog-listed language models that have a metadata entry i
 
 On staging, sync the Yandex catalog, select the compatible model in «Процессы ИИ» (AI processes), then run the ordinary workflow with a test item. Compare the result against the expected fields and confirm the gateway and model in `ai_usage_event`. A process assignment applies platform-wide, so restore the saved assignment after the test if needed.
 
+For «Извлечение сигналов» (Signal extraction), DeepSeek V4.1 Flash returned the signal, evidence, and subject in a long synthetic Chat Completions test. After catalog sync, assign the catalog URI for `deepseek-v4.1-flash` and rerun «Извлечь» (Extract) for the item in «Тесты и отладка» (Tests and debugging) → «Сигналы сообщений» (Message signals). Check the extracted signals and associated topics before accepting the assignment.
+
 ### Yandex PDF parsing
 
 Select Yandex AI Studio and a structured-output model such as YandexGPT Pro 5.1 for «Разбор PDF» (PDF parsing). The Kubernetes image includes Poppler. For local testing, install `pdfinfo`, `pdftotext`, `pdfseparate`, and `pdfunite` (the `poppler-utils` package on Debian). The existing application limit is 20 MiB per PDF.

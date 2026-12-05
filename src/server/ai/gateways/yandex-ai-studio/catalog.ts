@@ -40,7 +40,7 @@ const modelDetails = new Map<string, ModelDetails>([
   }],
   ["gpt/deepseek-v4.1-flash", {
     ...textModel, vendor: "deepseek", name: "DeepSeek V4.1 Flash",
-    limitContext: 524_288, reasoning: true, openWeights: true, toolCall: true,
+    limitContext: 524_288, reasoning: true, openWeights: true, toolCall: true, structuredOutput: true,
   }],
   [`gpt/${QWEN_VISION_MODEL}`, {
     ...textModel, vendor: "alibaba", name: "Qwen3.6 35B", inputModalities: ["text", "image"],
