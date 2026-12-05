@@ -1,5 +1,5 @@
 import "server-only"
-import { Output } from "ai"
+import { JSONParseError, NoObjectGeneratedError, Output } from "ai"
 import { z } from "zod"
 import { getNylasClient } from "@/lib/nylas"
 import { aiGenerateText } from "@/server/ai/runtime"
@@ -384,6 +384,7 @@ export async function analyzeAndAssembleEmail(
 
   const nowIso = new Date().toISOString()
 
+  const truncatedOutput = "Не удалось разобрать письмо: модель достигла лимита длины ответа"
   const result = await aiGenerateText({
     process: "parsing.email",
     ...parserCallContext(ai),
@@ -398,7 +399,15 @@ export async function analyzeAndAssembleEmail(
         ? buildCalendarContext(calendarEvent)
         : null,
     }),
+  }).catch((error: unknown) => {
+    if (!NoObjectGeneratedError.isInstance(error)) throw error
+    if (error.finishReason === "length") throw new Error(truncatedOutput)
+    if (JSONParseError.isInstance(error.cause)) {
+      throw new Error("Не удалось разобрать письмо: модель вернула некорректный JSON")
+    }
+    throw new Error("Не удалось разобрать письмо: ответ модели не соответствует схеме разбора")
   })
+  if (result.finishReason === "length") throw new Error(truncatedOutput)
   const analysis = result.output
 
   // Junk filter: short-circuit before assembling markdown. The thrown

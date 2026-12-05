@@ -5,7 +5,7 @@ import { wrapLanguageModel } from "ai"
 import { z } from "zod"
 import type { AiGatewayAdapter, GatewayConfig } from "@/server/ai/types"
 import { getCatalogModelDetails, mapCatalogModel, QWEN_VISION_MODEL } from "./catalog"
-import { promptedImageOutput } from "./image-output"
+import { yandexStructuredOutput } from "./structured-output"
 import { extractPdfTextForYandex } from "./pdf"
 import { transcribeWithSpeechKit } from "./speechkit"
 import { prepareVideoForYandex } from "./video"
@@ -121,9 +121,7 @@ export const yandexAiStudioAdapter: AiGatewayAdapter = {
     })
     return wrapLanguageModel({
       model: provider.languageModel(modelId),
-      middleware: isQwenVision(modelId, folderId)
-        ? [promptedImageOutput, yandexToolCallRepair]
-        : yandexToolCallRepair,
+      middleware: [yandexStructuredOutput(isQwenVision(modelId, folderId)), yandexToolCallRepair],
     })
   },
 

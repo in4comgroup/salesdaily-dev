@@ -4,6 +4,7 @@ import { yandexAiStudioAdapter } from "@/server/ai/gateways/yandex-ai-studio"
 import { parseAudioBytes } from "@/server/parsers/audio"
 import { parseImageBytes } from "@/server/parsers/image"
 import { parsePdfBytes } from "@/server/parsers/pdf"
+import { analyzeAndAssembleEmail } from "@/server/parsers/text"
 import { parseVideoBytes } from "@/server/parsers/video"
 import { searchWeb } from "@/server/web-search"
 import { aiGenerateText } from "./runtime"
@@ -14,6 +15,7 @@ const { resolveProcess, recordUsageEvent } = vi.hoisted(() => ({
 }))
 vi.mock("@/server/ai/registry/assignments", () => ({ resolveProcess }))
 vi.mock("@/server/ai/usage", () => ({ recordUsageEvent }))
+vi.mock("@/lib/nylas", () => ({ getNylasClient: vi.fn() }))
 vi.mock("@/server/ai/budget", () => ({
   AiBudgetExceededError: class extends Error {},
   getOrgBudgetStatus: () => ({ exceeded: false }),
@@ -23,6 +25,61 @@ afterEach(() => {
   vi.resetAllMocks()
   vi.unstubAllEnvs()
   vi.unstubAllGlobals()
+})
+
+describe("email parsing with Yandex structured output", () => {
+  const modelId = "gpt://test-folder/yandexgpt-5.1/latest"
+  const bodyText = "Просим поставить 120 упаковок «Образец А»."
+  const input = {
+    sourceId: "imap:test", sourceSystem: "Email", subject: "Запрос поставки",
+    senders: ["purchasing@example.test"], recipients: ["sales@example.test"], bodyHtml: "", bodyText,
+    sourceCreatedAt: null, threadId: null, calendarEvent: null,
+  }
+  const context = { orgId: "test-org", userId: null }
+
+  function respondWith(content: string, finishReason = "stop") {
+    vi.stubEnv("YANDEX_AI_API_KEY", "test-key")
+    vi.stubEnv("YANDEX_AI_FOLDER_ID", "test-folder")
+    resolveProcess.mockResolvedValue({
+      process: getAiProcess("parsing.email"), gateway: { id: "yandex" }, adapter: yandexAiStudioAdapter,
+      modelId, vendor: "yandex", fallbackModelIds: [],
+      privacy: { zeroDataRetention: false, noPromptTraining: false },
+    })
+    const fetch = vi.fn(async (_url: string, init: RequestInit) => {
+      expect(JSON.parse(String(init.body)).response_format.type).toBe("json_schema")
+      return Response.json({
+        id: "parsed-email", model: modelId,
+        choices: [{ index: 0, finish_reason: finishReason, message: { role: "assistant", content } }],
+        usage: { prompt_tokens: 80, completion_tokens: 30, total_tokens: 110 },
+      })
+    })
+    vi.stubGlobal("fetch", fetch)
+    return fetch
+  }
+
+  it("accepts a fenced JSON object and still validates it against the email schema", async () => {
+    const analysis = {
+      relevance: { isJunk: false, category: null, reason: "" }, language: "ru", summary: "Запрос поставки.",
+      mentions: [], companies: [], organizations: [], products: ["Образец А"],
+      mentionedPeople: [], participantDetails: [], contentMarkdown: bodyText,
+    }
+    const fetch = respondWith(["```json", JSON.stringify(analysis), "```"].join("\n"))
+    const parsed = await analyzeAndAssembleEmail(context, input)
+    expect(fetch).toHaveBeenCalledOnce()
+    expect(parsed.markdown).toContain(bodyText)
+    expect(parsed.analysis.products).toEqual(["Образец А"])
+    expect(parsed.parserModel).toBe(modelId)
+  })
+
+  it.each([
+    ['{"summary":', "length", "модель достигла лимита длины ответа"],
+    ['{"summary":', "stop", "модель вернула некорректный JSON"],
+    ["```json\n{}\n```", "stop", "ответ модели не соответствует схеме разбора"],
+  ])("describes a failed response without returning partial email content", async (content, finish, message) => {
+    respondWith(content, finish)
+    await expect(analyzeAndAssembleEmail(context, input)).rejects.toThrow(message)
+    expect(recordUsageEvent).toHaveBeenCalledWith(expect.objectContaining({ status: "error" }))
+  })
 })
 
 describe("Yandex search through the AI runtime", () => {
