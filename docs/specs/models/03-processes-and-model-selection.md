@@ -60,6 +60,12 @@ until the admin changes an assignment.
 - Removed: `cards.generation`, `deals.discovery` (topics phase 12; old usage rows keep the raw key).
 - A background process called with `interactive: true` while a user waits (a chat file parsed at send, the chat's `readSignals`) passes the daily budget like an interactive one ([07](07-daily-budget.md)).
 
+### Email body and metadata
+
+«Разбор писем» (Email parsing, `parsing.email`) uses the shared IMAP and Nylas parser. The model classifies the email and extracts its summary and structured metadata from a preview of up to 60,000 body characters. The saved `## Content` section uses the complete extracted plain-text body and includes a deterministic meeting section when an iCalendar invite is present. HTML emails use the provider's plain-text part where available or the existing HTML-to-text conversion.
+
+The previous format asked the model to reproduce the body as Markdown, then retried for metadata when that response was truncated. During the Yandex rollout, a long email hit 8,192 output tokens at a requested limit of 9,192. The metadata-only format avoids regenerating the body. `AI_EMAIL_MAX_OUTPUT_TOKENS` still allows an explicit budget for metadata. If metadata is truncated, the parser reports the output-limit error. [Shared email parser](../../../src/server/parsers/text.ts) · [Environment variables](../../docs/operations.md#ai)
+
 ## 3. Compatibility rule
 
 A model is **compatible** with a process when:

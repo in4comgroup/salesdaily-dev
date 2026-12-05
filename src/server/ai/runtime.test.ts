@@ -64,7 +64,7 @@ describe("email parsing with Yandex structured output", () => {
   }
 
   it("accepts a fenced JSON object and still validates it against the email schema", async () => {
-    const fetch = respondWith({ content: ["```json", JSON.stringify({ ...analysis, contentMarkdown: bodyText }), "```"].join("\n") })
+    const fetch = respondWith({ content: ["```json", JSON.stringify(analysis), "```"].join("\n") })
     const parsed = await analyzeAndAssembleEmail(context, input)
     expect(fetch).toHaveBeenCalledOnce()
     expect(parsed.markdown).toContain(bodyText)
@@ -72,31 +72,26 @@ describe("email parsing with Yandex structured output", () => {
     expect(parsed.parserModel).toBe(modelId)
   })
 
-  it("retries for metadata after truncation and preserves the untruncated source text", async () => {
+  it("requests metadata once and preserves the untruncated source text", async () => {
     vi.stubEnv("AI_EMAIL_MAX_OUTPUT_TOKENS", "4096")
-    const fetch = respondWith(
-      { content: '{"summary":', finishReason: "length" },
-      { content: JSON.stringify(analysis) },
-    )
+    const fetch = respondWith({ content: JSON.stringify(analysis) })
     const tail = "Перед отправкой согласуйте дату поставки."
     const longBody = `${bodyText}\n${"Text from the original email.\n".repeat(2100)}\n${tail}`
     const parsed = await analyzeAndAssembleEmail(context, { ...input, bodyText: longBody })
-    expect(fetch).toHaveBeenCalledTimes(2)
-    const requests = fetch.mock.calls.map(([, { body }]) => JSON.parse(String(body)))
-    expect(requests.map(({ max_tokens }) => max_tokens)).toEqual([4096, 4096])
-    expect(requests[0].response_format.json_schema.schema.properties).toHaveProperty("contentMarkdown")
-    expect(requests[1].response_format.json_schema.schema.properties).not.toHaveProperty("contentMarkdown")
-    expect(requests[1].messages.at(-1).content).not.toContain(tail)
+    expect(fetch).toHaveBeenCalledOnce()
+    const request = JSON.parse(String(fetch.mock.calls[0][1].body))
+    expect(request.max_tokens).toBe(4096)
+    expect(request.response_format.json_schema.schema.properties).not.toHaveProperty("contentMarkdown")
+    expect(request.messages.at(-1).content).not.toContain(tail)
     expect(parsed.markdown).toContain(longBody)
     expect(parsed.analysis.products).toEqual(["Образец А"])
     expect(parsed.parserModel).toBe(modelId)
   })
 
-  it("keeps the failure if metadata is also truncated", async () => {
-    const response = { content: '{"summary":', finishReason: "length" }
-    const fetch = respondWith(response, response)
+  it("reports truncated metadata without retrying the same request", async () => {
+    const fetch = respondWith({ content: '{"summary":', finishReason: "length" })
     await expect(analyzeAndAssembleEmail(context, input)).rejects.toThrow("модель достигла лимита длины ответа")
-    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(fetch).toHaveBeenCalledOnce()
   })
 
   it("records the failed call's usage and logs only structured diagnostics", async () => {
@@ -104,8 +99,8 @@ describe("email parsing with Yandex structured output", () => {
     const privateText = "Private content from the model response"
     const warning = vi.spyOn(console, "warn").mockImplementation(() => {})
     try {
-      respondWith({ content: `{"summary":"${privateText}`, finishReason: "length" }, { content: JSON.stringify(analysis) })
-      await analyzeAndAssembleEmail(context, input)
+      respondWith({ content: `{"summary":"${privateText}`, finishReason: "length" })
+      await expect(analyzeAndAssembleEmail(context, input)).rejects.toThrow("модель достигла лимита длины ответа")
       expect(recordUsageEvent).toHaveBeenNthCalledWith(1, expect.objectContaining({
         status: "error",
         requestModel: modelId,
