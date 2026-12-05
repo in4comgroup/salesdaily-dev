@@ -73,6 +73,7 @@ describe("email parsing with Yandex structured output", () => {
   })
 
   it("retries for metadata after truncation and preserves the untruncated source text", async () => {
+    vi.stubEnv("AI_EMAIL_MAX_OUTPUT_TOKENS", "4096")
     const fetch = respondWith(
       { content: '{"summary":', finishReason: "length" },
       { content: JSON.stringify(analysis) },
@@ -82,6 +83,7 @@ describe("email parsing with Yandex structured output", () => {
     const parsed = await analyzeAndAssembleEmail(context, { ...input, bodyText: longBody })
     expect(fetch).toHaveBeenCalledTimes(2)
     const requests = fetch.mock.calls.map(([, { body }]) => JSON.parse(String(body)))
+    expect(requests.map(({ max_tokens }) => max_tokens)).toEqual([4096, 4096])
     expect(requests[0].response_format.json_schema.schema.properties).toHaveProperty("contentMarkdown")
     expect(requests[1].response_format.json_schema.schema.properties).not.toHaveProperty("contentMarkdown")
     expect(requests[1].messages.at(-1).content).not.toContain(tail)
@@ -98,6 +100,7 @@ describe("email parsing with Yandex structured output", () => {
   })
 
   it("records the failed call's usage and logs only structured diagnostics", async () => {
+    vi.stubEnv("AI_EMAIL_MAX_OUTPUT_TOKENS", undefined)
     const privateText = "Private content from the model response"
     const warning = vi.spyOn(console, "warn").mockImplementation(() => {})
     try {

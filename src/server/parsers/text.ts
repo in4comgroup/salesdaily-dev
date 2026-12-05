@@ -405,9 +405,15 @@ export async function analyzeAndAssembleEmail(
   })
   const fullOutput = Output.object({ schema: analysisSchema })
   const metadataOutput = Output.object({ schema: metadataSchema })
+  const configuredLimit = process.env.AI_EMAIL_MAX_OUTPUT_TOKENS?.trim()
+  const maxOutputTokens = configuredLimit ? Number(configuredLimit) : undefined
+  if (maxOutputTokens !== undefined && (!Number.isSafeInteger(maxOutputTokens) || maxOutputTokens < 1)) {
+    throw new Error("AI_EMAIL_MAX_OUTPUT_TOKENS must be a positive integer")
+  }
   const analyze = (withMarkdown: boolean) => aiGenerateText<ToolSet, typeof fullOutput | typeof metadataOutput>({
     process: "parsing.email",
     ...parserCallContext(ai),
+    maxOutputTokens,
     output: withMarkdown ? fullOutput : metadataOutput,
     instructions: withOwnOrgLine(buildEmailSystemPrompt(withMarkdown), ai),
     prompt,

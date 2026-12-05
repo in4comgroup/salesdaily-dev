@@ -64,6 +64,7 @@ Names only. Values live in `.env` locally and in Vercel project settings.
 | `AI_GATEWAY_API_KEY` | Key for the default Vercel AI Gateway |
 | `YANDEX_AI_API_KEY` | Yandex Cloud service-account API key for the opt-in [structured-text pilot](../migrate/README.md#первый-этап-на-стенде) and model catalog sync (`yc.ai.models.viewer`) |
 | `YANDEX_AI_FOLDER_ID` | Yandex Cloud folder used in model URIs and the OpenAI Project header |
+| `AI_EMAIL_MAX_OUTPUT_TOKENS` | Optional positive integer output token limit for `parsing.email` (IMAP and Nylas), including its metadata-only retry. Overrides the AI process setting when set. Set to `4096` to increase the output budget for YandexGPT Pro 5.1. When unset or blank, the process setting or provider default applies. |
 
 ### Email (system mail: OTP codes, invitations)
 
