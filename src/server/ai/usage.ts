@@ -1,5 +1,6 @@
 import "server-only"
 
+import { NoObjectGeneratedError } from "ai"
 import { randomUUID } from "node:crypto"
 import { and, eq, isNull, lt, notExists, sql } from "drizzle-orm"
 import { db } from "@/db/drizzle"
@@ -118,6 +119,7 @@ export function estimateCostUsd(
 
 function errorTypeOf(error: unknown): string | null {
   if (!error) return null
+  if (NoObjectGeneratedError.isInstance(error) && error.finishReason) return `${error.name}:${error.finishReason}`
   if (error instanceof Error) {
     const status = (error as { statusCode?: unknown }).statusCode
     return typeof status === "number" ? `${error.name}:${status}` : error.name

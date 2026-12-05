@@ -27,7 +27,7 @@ a matching attribute exists, so the ledger can be exported as OTel data later.
 | `response_model` | text | `gen_ai.response.model` | Model that really answered (after fallback) |
 | `response_id` | text | `gen_ai.response.id` | Gateway generation id (join key to gateway logs) |
 | `status` | text | `error.type` (when failed) | `ok` / `error` / `aborted` |
-| `error_type` | text | `error.type` | nullable |
+| `error_type` | text | `error.type` | nullable. Structured output failures append the model's finish reason when available. |
 | `input_tokens` | integer | `gen_ai.usage.input_tokens` | |
 | `output_tokens` | integer | `gen_ai.usage.output_tokens` | incl. reasoning tokens |
 | `reasoning_tokens` | integer | — | nullable |
@@ -187,6 +187,10 @@ Differences from §2–§4, found while building:
 - An aborted stream records `status = aborted` with the usage of finished
   steps only; if it is aborted before the first step ends, tokens and cost
   are empty (the gateway may still bill a partial generation).
+- A structured output validation failure records `status = error` and keeps
+  any usage and response ID exposed by the SDK. With configured prices those
+  tokens count toward estimated spend. The server logs the finish reason and
+  token counts without including request or response content.
 - `markup_percent` stays null until P4. (P4: filled on every event.)
 - Manual sync (added on request): «Синхронизировать цены и стоимость» on
   «Использование ИИ» runs exactly what the daily cron runs (price sync of

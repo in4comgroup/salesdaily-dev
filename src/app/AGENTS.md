@@ -351,7 +351,7 @@ Admin tool to hard-delete selected **threads** of a source — a thread = one to
 
 ### Text parser (email bodies)
 
-- `src/server/parsers/text.ts` — `parseEmailMessage(emailId)` fetches the full Nylas message, extracts deterministic fields (thread_id, dates, senders, recipients, URLs) directly from the payload, and calls Gemini 2.5 Flash (`google/gemini-2.5-flash` via Vercel AI Gateway) with `generateText` + `Output.object({ schema })` to produce the LLM-derived fields (`summary`, `mentions`, `companies`, `products`, `language`, clean markdown body).
+- `src/server/parsers/text.ts` — `parseEmailMessage(emailId)` fetches the full Nylas message and extracts deterministic fields (thread ID, dates, senders, recipients, URLs). The shared email parser calls `parsing.email` for classification, metadata, and the Markdown body. If the model reaches its output limit, the parser tries once more for classification and metadata and keeps the full extracted plain-text body for the saved material.
 - **Why hybrid extraction**: Nylas already gives us exact `from`/`to`/`cc`/`bcc`/`date`/`threadId` — routing those through the LLM would cost tokens and risk hallucination. LLM only handles content-derived fields.
 - **URLs field** is the union of URLs extracted from the body HTML **and** `https://<domain>` for every sender/recipient email domain (deduplicated).
 - **Image handling — three sources, one pipeline**: emails embed images in three ways, and all three are surfaced so the route can feed each to `parseImageBytes`:

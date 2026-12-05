@@ -1,5 +1,5 @@
 import "server-only"
-import { JSONParseError, NoObjectGeneratedError, Output } from "ai"
+import { JSONParseError, NoObjectGeneratedError, Output, type ToolSet } from "ai"
 import { z } from "zod"
 import { getNylasClient } from "@/lib/nylas"
 import { aiGenerateText } from "@/server/ai/runtime"
@@ -114,6 +114,18 @@ const analysisSchema = z.object({
     ),
 })
 
+const metadataSchema = analysisSchema.omit({ contentMarkdown: true })
+const TRUNCATED_OUTPUT = "Не удалось разобрать письмо: модель достигла лимита длины ответа"
+
+function emailAnalysisError(error: unknown): unknown {
+  if (!NoObjectGeneratedError.isInstance(error)) return error
+  if (error.finishReason === "length") return new Error(TRUNCATED_OUTPUT)
+  if (JSONParseError.isInstance(error.cause)) {
+    return new Error("Не удалось разобрать письмо: модель вернула некорректный JSON")
+  }
+  return new Error("Не удалось разобрать письмо: ответ модели не соответствует схеме разбора")
+}
+
 // Thrown by parseEmailMessage when the LLM classifies the email as junk.
 // Caught by parseSourceItem (in src/server/parse-source-item.ts) and
 // converted to parseStatus = 'skipped' so the row stays in the DB as an
@@ -130,10 +142,11 @@ export class EmailFilteredError extends Error {
   }
 }
 
-const SYSTEM_PROMPT = `You are a precise email parsing assistant. You do two things in one pass:
+function buildEmailSystemPrompt(withMarkdown: boolean) {
+  return `You are a precise email parsing assistant. You do two things in one pass:
 
 1. CLASSIFY whether the email is "junk" (automated/transactional with no business value to a CRM).
-2. EXTRACT structured metadata and convert the body to clean markdown.
+2. EXTRACT structured metadata${withMarkdown ? " and convert the body to clean markdown" : ""}.
 
 ═══════════════════════════════════════════════════════════
 JUNK CLASSIFICATION (relevance.isJunk)
@@ -171,13 +184,13 @@ DO NOT mark as junk:
 
 ⚠ BE CONSERVATIVE. Marking a real business email as junk loses important data. When in doubt, set isJunk = false.
 
-When relevance.isJunk = true, set contentMarkdown to "(filtered)" — the body will be discarded.
+${withMarkdown ? 'When relevance.isJunk = true, set contentMarkdown to "(filtered)" — the body will be discarded.' : ""}
 
 ═══════════════════════════════════════════════════════════
 EXTRACTION (when isJunk = false)
 ═══════════════════════════════════════════════════════════
 
-Extract structured metadata and convert the body to clean readable markdown. Never fabricate facts — only return what is present in the message.
+Extract structured metadata. ${withMarkdown ? "Convert the body to clean readable markdown." : "Keep the summary concise and do not reproduce the body."} Never fabricate facts — only return what is present in the message.
 
 ${MENTIONED_PEOPLE_PROMPT}
 
@@ -186,6 +199,7 @@ For email specifically: the "author/sender" is the From: address; recipients (To
 ${ORGANIZATIONS_PROMPT}
 
 ${PARTICIPANT_DETAILS_PROMPT}`
+}
 
 export type ParsedSource = {
   markdown: string
@@ -346,8 +360,9 @@ export type EmailLlmInput = {
 }
 
 /**
- * The shared email analysis + assembly pipeline. One model pass produces the
- * `MetadataAnalysis`; a junk classification short-circuits via
+ * The shared email analysis + assembly pipeline. A model pass produces the
+ * `MetadataAnalysis`. On output truncation, retry without asking for the body.
+ * A junk classification short-circuits via
  * `EmailFilteredError` (unless a real calendar invite overrides it); the body
  * is assembled into the frontmatter + `## Meeting` markdown. Reused verbatim by
  * both `parseEmailMessage` (Nylas) and `parseImapMessage` (IMAP) so the two
@@ -384,30 +399,28 @@ export async function analyzeAndAssembleEmail(
 
   const nowIso = new Date().toISOString()
 
-  const truncatedOutput = "Не удалось разобрать письмо: модель достигла лимита длины ответа"
-  const result = await aiGenerateText({
+  const prompt = buildLlmPrompt({
+    subject, senders, recipients, bodyText,
+    calendarContext: calendarEvent ? buildCalendarContext(calendarEvent) : null,
+  })
+  const fullOutput = Output.object({ schema: analysisSchema })
+  const metadataOutput = Output.object({ schema: metadataSchema })
+  const analyze = (withMarkdown: boolean) => aiGenerateText<ToolSet, typeof fullOutput | typeof metadataOutput>({
     process: "parsing.email",
     ...parserCallContext(ai),
-    output: Output.object({ schema: analysisSchema }),
-    instructions: withOwnOrgLine(SYSTEM_PROMPT, ai),
-    prompt: buildLlmPrompt({
-      subject,
-      senders,
-      recipients,
-      bodyText,
-      calendarContext: calendarEvent
-        ? buildCalendarContext(calendarEvent)
-        : null,
-    }),
-  }).catch((error: unknown) => {
-    if (!NoObjectGeneratedError.isInstance(error)) throw error
-    if (error.finishReason === "length") throw new Error(truncatedOutput)
-    if (JSONParseError.isInstance(error.cause)) {
-      throw new Error("Не удалось разобрать письмо: модель вернула некорректный JSON")
-    }
-    throw new Error("Не удалось разобрать письмо: ответ модели не соответствует схеме разбора")
+    output: withMarkdown ? fullOutput : metadataOutput,
+    instructions: withOwnOrgLine(buildEmailSystemPrompt(withMarkdown), ai),
+    prompt,
   })
-  if (result.finishReason === "length") throw new Error(truncatedOutput)
+  const full = await analyze(true).catch((error: unknown) => {
+    if (NoObjectGeneratedError.isInstance(error) && error.finishReason === "length") return null
+    throw emailAnalysisError(error)
+  })
+  const formatted = full?.finishReason === "length" ? null : full
+  const result = formatted ?? await analyze(false).catch((error: unknown) => {
+    throw emailAnalysisError(error)
+  })
+  if (result.finishReason === "length") throw new Error(TRUNCATED_OUTPUT)
   const analysis = result.output
 
   // Junk filter: short-circuit before assembling markdown. The thrown
@@ -445,9 +458,10 @@ export async function analyzeAndAssembleEmail(
   // Fold the meeting into the body markdown. For a bare invite (the LLM
   // returned "(filtered)" / empty body) the `## Meeting` section becomes the
   // whole content instead of being dropped.
-  const contentMarkdown = calendarEvent
-    ? mergeMeetingIntoContent(analysis.contentMarkdown, calendarEvent)
-    : analysis.contentMarkdown
+  const content = formatted && "contentMarkdown" in analysis && typeof analysis.contentMarkdown === "string"
+    ? analysis.contentMarkdown
+    : bodyText
+  const contentMarkdown = calendarEvent ? mergeMeetingIntoContent(content, calendarEvent) : content
 
   const markdown = assembleMarkdown(
     buildFrontmatter(frontmatterFields),

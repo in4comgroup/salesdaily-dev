@@ -2,6 +2,7 @@ import "server-only"
 
 import {
   generateText,
+  NoObjectGeneratedError,
   streamText,
   type Output,
   type GenerateTextResult,
@@ -247,6 +248,30 @@ export async function aiGenerateText<
       return result
     } catch (error) {
       lastError = error
+      const structuredError = NoObjectGeneratedError.isInstance(error) ? error : null
+      let info: AiResultInfo | undefined
+      if (structuredError) {
+        const response = structuredError.response
+        const gatewayInfo = resolved.adapter.readResult({ response }, resolved.gateway)
+        info = {
+          ...gatewayInfo,
+          responseId: gatewayInfo.responseId ?? response?.id,
+          responseModel: gatewayInfo.responseModel ?? response?.modelId,
+        }
+        console.warn("[ai] Structured output validation failed", JSON.stringify({
+          process: ctx.process,
+          gatewayId: resolved.gateway.id,
+          requestModel: modelId,
+          responseModel: info.responseModel,
+          responseId: info.responseId,
+          finishReason: structuredError.finishReason,
+          inputTokens: structuredError.usage?.inputTokens,
+          outputTokens: structuredError.usage?.outputTokens,
+          reasoningTokens: structuredError.usage?.outputTokenDetails?.reasoningTokens,
+          maxOutputTokens: base.maxOutputTokens ?? null,
+          nextModel: chain[i + 1],
+        }))
+      }
       if (!(error instanceof AiCapabilityUnavailableError)) {
         await recordUsageEvent({
           resolved,
@@ -256,11 +281,13 @@ export async function aiGenerateText<
           startedAt,
           status: "error",
           error,
+          usage: structuredError?.usage,
+          info,
           requestModel: modelId,
         })
       }
       if (i === chain.length - 1 || error instanceof AiCapabilityUnavailableError) throw error
-      console.warn(`[ai] ${ctx.process}: ${modelId} failed, trying next fallback`, error)
+      if (!structuredError) console.warn(`[ai] ${ctx.process}: ${modelId} failed, trying next fallback`, error)
     }
   }
   throw lastError
