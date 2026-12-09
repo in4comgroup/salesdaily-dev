@@ -17,7 +17,7 @@ import { and, eq } from "drizzle-orm"
 import { after } from "next/server"
 import { request as httpsRequest } from "node:https"
 import { request as httpRequest } from "node:http"
-import { Output, isStepCount, jsonSchema } from "ai"
+import { Output, isStepCount, jsonSchema, zodSchema } from "ai"
 import { z } from "zod"
 import { db } from "@/db/drizzle"
 import { client, clientProfile, contact, member } from "@/db/schema"
@@ -349,19 +349,15 @@ const sourceUrlField = z
 
 const profileExtractSchema = z
   .object({
-    description: z.preprocess(
-      // Some responses omit the description's provenance and return the text directly.
-      (value) => typeof value === "string" ? { value, confidence: "low", sourceUrl: "" } : value,
-      z.object({
-        value: z
-          .string()
-          .describe(
-            "What the company does, 1–3 sentences in Russian, ≤ 500 characters, neutral and factual (no advertising language). Empty string if unknown.",
-          ),
-        confidence: confidenceField,
-        sourceUrl: sourceUrlField,
-      }),
-    ),
+    description: z.object({
+      value: z
+        .string()
+        .describe(
+          "What the company does, 1–3 sentences in Russian, ≤ 500 characters, neutral and factual (no advertising language). Empty string if unknown.",
+        ),
+      confidence: confidenceField,
+      sourceUrl: sourceUrlField,
+    }),
     industry: z.object({
       code: z
         .string()
@@ -405,6 +401,7 @@ const profileExtractSchema = z
     "Business profile of THIS candidate. Never invent: only what the research notes or the website text confirm; empty values otherwise.",
   )
 
+const MAX_LOOKUP_CANDIDATES = 3
 const lookupExtractSchema = z.object({
   candidates: z
     .array(
@@ -447,7 +444,7 @@ const lookupExtractSchema = z.object({
         profile: profileExtractSchema,
       }),
     )
-    .max(3)
+    .max(MAX_LOOKUP_CANDIDATES)
     .describe(
       "Up to 3 candidate companies that could match the input. Sort best match first. If the research clearly identifies one company, return one element.",
     ),
@@ -460,11 +457,25 @@ const lookupExtractSchema = z.object({
 
 // Advertise the object shape to the model and accept string descriptions
 // only during local validation.
+const lookupProviderSchema = zodSchema(lookupExtractSchema)
+const lookupValidationSchema = lookupExtractSchema.extend({
+  candidates: z
+    .array(lookupExtractSchema.shape.candidates.element.extend({
+      profile: profileExtractSchema.extend({
+        description: z.preprocess(
+          (value) => typeof value === "string" ? { value, confidence: "low", sourceUrl: "" } : value,
+          profileExtractSchema.shape.description,
+        ),
+      }),
+    }))
+    .max(MAX_LOOKUP_CANDIDATES),
+})
+
 const lookupExtractOutput = jsonSchema<z.output<typeof lookupExtractSchema>>(
-  () => z.toJSONSchema(lookupExtractSchema, { target: "draft-7", io: "output" }),
+  () => lookupProviderSchema.jsonSchema,
   {
     validate(value: unknown) {
-      const result = lookupExtractSchema.safeParse(value)
+      const result = lookupValidationSchema.safeParse(value)
       return result.success
         ? { success: true, value: result.data }
         : { success: false, error: result.error }
