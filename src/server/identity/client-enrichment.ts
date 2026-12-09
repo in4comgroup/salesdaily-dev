@@ -17,7 +17,7 @@ import { and, eq } from "drizzle-orm"
 import { after } from "next/server"
 import { request as httpsRequest } from "node:https"
 import { request as httpRequest } from "node:http"
-import { Output, isStepCount } from "ai"
+import { Output, isStepCount, jsonSchema } from "ai"
 import { z } from "zod"
 import { db } from "@/db/drizzle"
 import { client, clientProfile, contact, member } from "@/db/schema"
@@ -349,15 +349,19 @@ const sourceUrlField = z
 
 const profileExtractSchema = z
   .object({
-    description: z.object({
-      value: z
-        .string()
-        .describe(
-          "What the company does, 1–3 sentences in Russian, ≤ 500 characters, neutral and factual (no advertising language). Empty string if unknown.",
-        ),
-      confidence: confidenceField,
-      sourceUrl: sourceUrlField,
-    }),
+    description: z.preprocess(
+      // Some responses omit the description's provenance and return the text directly.
+      (value) => typeof value === "string" ? { value, confidence: "low", sourceUrl: "" } : value,
+      z.object({
+        value: z
+          .string()
+          .describe(
+            "What the company does, 1–3 sentences in Russian, ≤ 500 characters, neutral and factual (no advertising language). Empty string if unknown.",
+          ),
+        confidence: confidenceField,
+        sourceUrl: sourceUrlField,
+      }),
+    ),
     industry: z.object({
       code: z
         .string()
@@ -454,6 +458,20 @@ const lookupExtractSchema = z.object({
     ),
 })
 
+// Advertise the object shape to the model and accept string descriptions
+// only during local validation.
+const lookupExtractOutput = jsonSchema<z.output<typeof lookupExtractSchema>>(
+  () => z.toJSONSchema(lookupExtractSchema, { target: "draft-7", io: "output" }),
+  {
+    validate(value: unknown) {
+      const result = lookupExtractSchema.safeParse(value)
+      return result.success
+        ? { success: true, value: result.data }
+        : { success: false, error: result.error }
+    },
+  },
+)
+
 const PROFILE_RESEARCH_ITEMS =
   "what the company does, its industry, its role in the market (manufacturer, importer, distributor / wholesaler, retail, online store, agency, services, IT / software), its own main products or services, its size (staff, number of stores / branches) and where it operates"
 
@@ -463,7 +481,7 @@ function profileInstructions(industries: IndustryOption[]): string {
   const roles = MARKET_ROLES.map((r) => `${r} = ${MARKET_ROLE_LABELS_RU[r]}`).join("; ")
   const sizes = CLIENT_SIZE_BANDS.map((b) => `${b} = ${CLIENT_SIZE_LABELS_RU[b]}`).join("; ")
   return `Also fill "profile" for each candidate — what THIS company itself does (not what it buys, not its partners):
-- description: 1–3 neutral sentences in Russian.
+- description: an object with value (1–3 neutral sentences in Russian, or an empty string), confidence ("high", "medium", or "low"), and sourceUrl (the supporting page URL, or an empty string).
 - industry.code: exactly one of these codes (or empty): ${ind}.
 - marketRoles.values: codes from: ${roles}.
 - products.names: up to 15 of its own main products / services.
@@ -696,7 +714,7 @@ ${profileInstructions(industries)}`
   const { output: extracted } = await aiGenerateText({
     process: "clients.enrichment_extract",
     ...aiCtx,
-    output: Output.object({ schema: lookupExtractSchema }),
+    output: Output.object({ schema: lookupExtractOutput }),
     instructions:
       "You convert research notes and raw company-website text into structured candidate records. Never invent fields — if neither the research notes nor the website text confirms a value, return an empty string for that field. When raw website text is provided it is primary-source evidence and outranks the research notes. Operator-confirmed parameters outrank third-party sources. Use empty arrays for the candidates list if no plausible match was found. The fields «notes» and «whyMatch» are shown to a Russian-speaking CRM user: write them in Russian, in plain words.",
     prompt: extractPrompt,
