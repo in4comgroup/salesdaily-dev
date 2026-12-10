@@ -98,11 +98,13 @@ Deploy the tested v2 image through the existing app Service and ingress. Start w
 - **Database** — compare counts for organizations, users, companies and deals with the Neon export. Inspect the migration journal and test Cyrillic company search.
 - **Login and files** — sign in using an actual email OTP. Open an imported document and avatar. Upload a new document and download it again.
 - **AI and background work** — stream a chat answer, run a tool-assisted request and check usage against the organization budget. Run each job once and inspect its completion and application run records.
-- **Schedules** — enable daily at 03:00 UTC, topics at 08:00 UTC and notifications at 09:00 UTC, matching the current v2 schedules. Configure each CronJob to forbid overlapping runs. Retire the corresponding Vercel schedules if they process the same live sources.
+- **Schedules** — enable the jobs on the schedules declared in the [CronJob manifest](../../deploy/k8s/cronjobs.yaml). Configure each CronJob to forbid overlapping runs. Retire the corresponding Vercel schedules if they process the same live sources.
 
 Remove the private transfer directory with the CRM dump after verification. Future schema changes follow the [v2 database migration workflow](../specs/db-migrations/workflow.md).
 
 ## Enable v2 background jobs
+
+For the result each job produces, its required settings and a read-only check of the live schedules, see [Background jobs](../docs/background-jobs.md).
 
 Deploy the v2 image with the synchronous cron routes first. The app container and jobs both read `CRON_SECRET` from `salesdaily/crm-env`. Ensure this deployment owns scheduling for the sources and recipients it processes.
 

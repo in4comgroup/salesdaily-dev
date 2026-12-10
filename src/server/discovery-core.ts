@@ -14,6 +14,8 @@ import { companyMatchKey, personMatchKey } from "@/lib/translit-ru"
 import {
   CompanyUnionFind,
   extractCompanySignals,
+  indexCompanyDomains,
+  matchWebsiteLabels,
 } from "@/lib/company-canonical"
 import { isAutomatedEmail } from "@/lib/is-automated-email"
 import {
@@ -420,6 +422,7 @@ export async function previewDiscoveryForOrg(
         name: client.name,
         aliases: client.aliases,
         webUrl: client.webUrl,
+        email: client.email,
         status: client.status,
       })
       .from(client)
@@ -496,7 +499,24 @@ export async function previewDiscoveryForOrg(
       if (dom) addDomainEdge(dom, nameKey)
     }
   }
-  const canonicalKey = (key: string): string => (key ? companyUF.find(key) : key)
+  const addressIndex = await loadContactAddressIndex(activeOrgId)
+  const domainOwners = indexCompanyDomains(
+    existingClients.filter((c) => c.status !== "deleted"),
+    existingContacts.filter((p) => p.status !== "deleted").map((p) => ({
+      ...p,
+      extraEmails: (addressIndex.addressesByContact.get(p.id) ?? [])
+        .filter((a) => a.kind === "email")
+        .map((a) => ({ email: a.value, clientId: a.clientId })),
+    })),
+  )
+  const labelMatches = matchWebsiteLabels(
+    companyUF, domainToCompanyKey, existingClients, domainOwners,
+    (key) => ownOrg.isOwnCompanyKey(key) || blocklist.isBlockedCompanyKey(key),
+  )
+  const canonicalKey = (key: string): string => {
+    const root = key ? companyUF.find(key) : key
+    return labelMatches.get(root) ?? root
+  }
   // Canonical root → best display name (the authoritative org name in its class).
   const canonicalDisplayName = new Map<string, string>()
   for (const [key, name] of authoritativeNameByKey) {
@@ -546,7 +566,6 @@ export async function previewDiscoveryForOrg(
   // Extra addresses of one person (`contact_address`, docs/specs/clients-contacts/04
   // §3.2) are known too — an old X address or a second company address never
   // becomes a new contact.
-  const addressIndex = await loadContactAddressIndex(activeOrgId)
   const liveContactIds = new Set(existingContacts.filter((c) => c.status !== "deleted").map((c) => c.id))
   for (const [cid, list] of addressIndex.addressesByContact) {
     if (!liveContactIds.has(cid)) continue

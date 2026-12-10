@@ -24,6 +24,7 @@ code as it is today, in the "design" branch of
 | --- | --- |
 | [overview.md](./overview.md) | What the product does, who uses it, the end-to-end business flow, list of modules, glossary with Russian UI names |
 | [architecture.md](./architecture.md) | Tech stack, route groups, layering rule, multi-tenancy, auth summary, background pipeline, external services, component diagram |
+| [background-jobs.md](./background-jobs.md) | Which job processes incoming mail, creates CRM records and topic cards, or sends reminders. Includes settings and live schedule checks. |
 | [data-model.md](./data-model.md) | Every database table grouped by domain, key relations, enums, data conventions |
 | [modules.md](./modules.md) | One section per feature module: purpose, pages, API routes, server modules, key rules |
 | [operations.md](./operations.md) | Local setup, commands, environment variables, database change procedure, deployment, R2, encryption key, known gaps |

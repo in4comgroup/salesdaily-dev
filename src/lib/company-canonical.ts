@@ -2,6 +2,46 @@
 // into a single canonical identity, used by discovery's client dedup. No DB, no
 // server-only imports — safe to unit-test in isolation.
 
+import { extractEmailDomain, extractWebsiteDomain, isFreemailDomain } from "./email-domain"
+import { companyMatchKey } from "./translit-ru"
+
+/** A conservative fallback for plain business domains. Hosts with more labels
+ * need a known domain owner (a suffix such as github.io can host many firms). */
+export function domainLabelKey(domain: string): string {
+  const host = domain.trim().toLowerCase()
+  const match = /^([a-z0-9](?:[a-z0-9-]*[a-z0-9])?)\.[a-z]{2,}$/.exec(host)
+  if (!match || isFreemailDomain(host)) return ""
+  const key = companyMatchKey(match[1])
+  return key.length >= 4 ? key : ""
+}
+
+/** Explicit ownership from company websites and CRM email addresses. */
+export function indexCompanyDomains(
+  clients: readonly { id: string; webUrl: string | null; email: string | null }[],
+  contacts: readonly {
+    clientId: string | null
+    email: string | null
+    extraEmails?: { clientId: string | null; email: string }[]
+  }[],
+): Map<string, Set<string>> {
+  const owners = new Map<string, Set<string>>()
+  function add(domain: string, id: string | null) {
+    if (!id || !domain || isFreemailDomain(domain)) return
+    const ids = owners.get(domain) ?? new Set<string>()
+    ids.add(id)
+    owners.set(domain, ids)
+  }
+  for (const c of clients) {
+    if (c.webUrl) add(extractWebsiteDomain(c.webUrl), c.id)
+    if (c.email) add(extractEmailDomain(c.email), c.id)
+  }
+  for (const p of contacts) {
+    if (p.email) add(extractEmailDomain(p.email), p.clientId)
+    for (const e of p.extraEmails ?? []) add(extractEmailDomain(e.email), e.clientId)
+  }
+  return owners
+}
+
 /** A company mention pulled off a source_item's metadata. `authoritative` is
  *  true for entries from `organizations[]` (they carry the real name + aliases
  *  + webUrl) and false for bare `companies[]` strings — used to prefer the real
@@ -80,4 +120,51 @@ export class CompanyUnionFind {
     const rp = this.find(parentKey)
     if (rc !== rp) this.parent.set(rc, rp)
   }
+}
+
+/** Resolve unmatched groups only after the stronger alias and website edges
+ * have settled. The returned keys must also work in apply's CRM name index. */
+export function matchWebsiteLabels(
+  groups: CompanyUnionFind,
+  websiteKeys: ReadonlyMap<string, string>,
+  clients: readonly { id: string; name: string; aliases: string[] | null; status: string; webUrl: string | null }[],
+  domainOwners: ReadonlyMap<string, Set<string>>,
+  excludedKey: (key: string) => boolean,
+): Map<string, string> {
+  const storedKeys = new Set<string>()
+  const clientByRoot = new Map<string, (typeof clients)[number] | null>()
+  for (const client of clients) {
+    if (client.status === "deleted") continue
+    for (const spelling of [client.name, ...(client.aliases ?? [])]) {
+      const key = companyMatchKey(spelling)
+      if (!key) continue
+      storedKeys.add(key)
+      const root = groups.find(key)
+      if (!clientByRoot.has(root)) clientByRoot.set(root, client)
+      else if (clientByRoot.get(root)?.id !== client.id) clientByRoot.set(root, null)
+    }
+  }
+
+  const domainByRoot = new Map<string, string | null>()
+  for (const [domain, key] of websiteKeys) {
+    const root = groups.find(key)
+    domainByRoot.set(root, domainByRoot.has(root) ? null : domain)
+  }
+  const matches = new Map<string, string>()
+  for (const [root, domain] of domainByRoot) {
+    if (!domain || clientByRoot.has(root) || excludedKey(root)) continue
+    const label = domainLabelKey(domain)
+    if (!storedKeys.has(label) || excludedKey(label)) continue
+    const targetRoot = groups.find(label)
+    if (domainByRoot.has(targetRoot)) continue
+    const target = clientByRoot.get(targetRoot)
+    if (!target || (target.status !== "active" && target.status !== "initial") || target.webUrl) continue
+    const owners = domainOwners.get(domain)
+    if (owners && (owners.size !== 1 || !owners.has(target.id))) continue
+    const nameKey = companyMatchKey(target.name)
+    if (!nameKey || excludedKey(nameKey) || excludedKey(targetRoot)) continue
+    matches.set(root, nameKey)
+    matches.set(targetRoot, nameKey)
+  }
+  return matches
 }

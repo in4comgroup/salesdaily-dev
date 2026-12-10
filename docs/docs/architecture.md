@@ -14,7 +14,7 @@
 | Object storage | S3-compatible via `@aws-sdk/client-s3`, h3llo S3 | Parsed Markdown, original document files and user avatars. Provider-neutral layer `src/server/storage` (path-style S3 client); spec `docs/specs/s3-r2/`. |
 | LLM | Vercel AI SDK v7 (`ai` 7, `@ai-sdk/react` 4) through the Vercel AI Gateway | Only through the AI layer `src/server/ai` (`aiGenerateText` / `aiStreamText` with a process key). Model per process is chosen on `/settings` «Процессы ИИ» (defaults: Gemini 2.5 Flash for parsing, Gemini 3.1 Flash Lite elsewhere). Every call is recorded with tokens and exact cost (`ai_usage_event`). Daily AI budget and monthly AI limit per org: background processes stop; interactive processes, and calls marked `interactive` (a person waits for them, e.g. a chat file parsed at send), pass the daily budget gate. Spec `docs/specs/models/`. |
 | AI UI | ai-elements (7 copied components), streamdown 2.7 (+ code / math / CJK / mermaid plugins), json-render 0.22 (`@json-render/*`) | Chat rendering and structured AI output. |
-| Background jobs | Vercel Workflow SDK (`workflow` ≥ 4.8) + Vercel Cron | Daily workflow: AI model catalog sync + usage cost check + AI chat segments → source items + AI chat retention + Telegram row retention, then source sync → parse → upload. Topics workflow (`runTopicsPipeline`) and notification checks route (no workflow, `runNotificationChecks`): hourly by design (needs Vercel Pro); on the test deployment (Vercel Hobby, since 2026-11-18) once a day — see "Background pipeline". |
+| Background jobs | Kubernetes CronJobs or Vercel Cron | Daily and topics requests can run through Vercel Workflow. Kubernetes calls synchronous routes. [Job responsibilities and schedules](./background-jobs.md) |
 | Data viz / tables | Recharts 3 (shadcn charts), @tanstack/react-table 9, @dnd-kit (kanban) | |
 | Integrations | Nylas SDK v8, imapflow + mailparser, node-ical, googleapis, grammY (Telegram) | Telegram is two-way: inbound webhook + one sender for bot messages (`src/server/telegram/sender.ts`). |
 | File parsing | mammoth (.docx), jszip + @xmldom/xmldom (.pptx), ExcelJS (.xlsx reading since 2026-11-19, and the price-list export); `.csv` read by code | PDF, image, audio, video go to Gemini as file parts. Spreadsheet tables are built by code (`src/lib/spreadsheet-markdown.ts`); the model writes only the summary and metadata. Legacy `.xls` / `.doc` are not supported. |
@@ -139,6 +139,7 @@ Both routes check Bearer CRON_SECRET and run the same pipeline at 03:00 UTC
           (phase 0 errors are logged as phase "catalog" and never stop the run)
        1. runFullSync()            sync every remote-sync source
        2. parseSourceItem() loop   over listPendingParseIds()   (cap 200 per run)
+       2b. runAutoDiscoveryAllOrgs() applies the default selection for opted-in organizations
        3. uploadSourceItem() loop  over listPendingUploadIds()  (cap 500 per run)
   → one pipeline_run row with per-phase counters + errors_json
 ```
@@ -155,16 +156,7 @@ Both routes check Bearer CRON_SECRET and run the same pipeline at 03:00 UTC
   scheduler means replacing that file and the cron route.
 - Admins can run the same pipeline synchronously with `POST /api/admin/pipeline/run`
   and read run history with `GET /api/admin/pipeline/stats`.
-- The active schedules are mirrored in `vercel.ts`,
-  `src/server/orchestration/config.ts`, and `deploy/k8s/cronjobs.yaml`.
-- Topics run (`/api/cron/topics`, `runTopicsPipeline`) and notification
-  checks (`/api/cron/notifications`) are hourly by design (`0 * * * *`,
-  `15 * * * *`). A sub-daily cron needs the Vercel Pro plan, so the test
-  deployment on Vercel Hobby runs them once a day since 2026-11-18.
-  Kubernetes uses the same schedules, `0 8 * * *` and `0 9 * * *` (UTC).
-  Until they are back to hourly
-  (`docs/todo/README.md` D8), signals, topics, Telegram pushes and
-  notification checks run once a day.
+- To find the job responsible for a CRM record or inspect its active schedule, see [Background jobs](./background-jobs.md).
 
 Discovery of companies and contacts (no LLM, it reads the parsed metadata)
 runs on a button («Найти в источниках») and, since 2026-11-24, also

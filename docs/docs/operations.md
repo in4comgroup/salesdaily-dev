@@ -170,27 +170,10 @@ are not needed to build a DB.
 - `next.config.ts` wraps the config with `withWorkflow()` (Vercel Workflow SDK).
   Routes under `src/app/.well-known/workflow/` are generated at build and
   git-ignored.
-- `vercel.ts` (replaces `vercel.json`) declares three crons: `/api/cron/daily`
-  at `0 3 * * *` (03:00 UTC), `/api/cron/topics` (topics engine with Telegram
-  pushes — spec `docs/specs/topics/`) and `/api/cron/notifications`
-  (notification checks for every org + held Telegram copies — spec
-  `docs/specs/notifications/`); all three are mirrored in
-  `src/server/orchestration/config.ts` and `deploy/k8s/cronjobs.yaml`. **A cron more
-  often than daily needs the Vercel Pro plan; a Hobby deployment with it is
-  rejected.** By design topics run hourly (`0 * * * *`) and notifications at
-  `15 * * * *`. The test deployment is on Vercel Hobby, so since 2026-11-18
-  they run once a day: topics `0 8 * * *`, notifications `0 9 * * *` (UTC;
-  09:00 / 10:00 Vienna time in winter, inside working hours, so Telegram
-  pushes and copies can go). Set them back to hourly on Pro
-  (`docs/todo/README.md` D8). Set
-  `CRON_SECRET` as a Vercel env var — Vercel then sends the bearer header.
-  The daily run first syncs the AI model catalog (prices) and fetches exact
-  costs still missing in the AI usage ledger, turns due AI chat segments into
-  source items, deletes AI chat threads with no
-  message for 90 days (and threads users deleted ≥ 2 days ago), then runs
-  sync → parse → upload. When the cron did not run (local dev, a failed run), use
-  `/settings` → «Использование ИИ» → «Синхронизировать цены и стоимость»
-  (prices + costs) and «Run pipeline» for sources.
+- Set `CRON_SECRET` as a Vercel environment variable so scheduled requests carry the bearer header. For job responsibilities and the schedule used by each deployment, see [Background jobs](./background-jobs.md).
+- To recover a missed daily run, admins can refresh prices and costs from
+  `/settings` → «Использование ИИ» (AI usage) → «Синхронизировать цены и стоимость»
+  (Sync prices and costs), or run the source pipeline manually.
 - `NEXT_PUBLIC_*` values are baked in at build time. Changing
   `NEXT_PUBLIC_APP_URL` needs a new deployment.
 - `NEXT_PUBLIC_APP_URL` must be the public HTTPS origin in production, or the

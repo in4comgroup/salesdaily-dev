@@ -148,7 +148,11 @@ parse-time attribution), `org-identity-registry.ts`; pure helpers in
 **Key rules.**
 - Contacts de-duplicate by email. Companies de-duplicate by a cross-script
   match key (Cyrillic transliterated, legal forms stripped) and by aliases and
-  shared website domain. Near matches are shown pre-unchecked with a warning.
+  shared website domain. For a company without a website, a parser-attributed
+  domain such as `ntechlab.com` can identify a unique CRM name or alias
+  (NTechLab) even when the mail spells it «НТехЛаб». The default selection
+  links the contact to the existing company and fills its missing website.
+  Near matches are shown pre-unchecked with a warning.
 - Every candidate and link has a confidence (`high` / `medium` / `low`); low is
   pre-unchecked.
 - Apply order: create companies → enrich existing (fill blanks only) → create

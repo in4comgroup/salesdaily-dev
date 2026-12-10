@@ -8,7 +8,7 @@
 //   2. the item's peer (inbound: the sender; outbound: the first recipient) →
 //      contact by email, Telegram username (contact alias «@name») or name;
 //      client by a non-free-mail domain (client website / email, contacts'
-//      emails);
+//      emails), then by a unique company name matching an unclaimed domain label;
 //   3. a contact found without a client → its own client; a contact with
 //      several CURRENT companies (docs/specs/clients-contacts/04 §7) → the
 //      company of the peer's address (address row, else its domain), else
@@ -18,8 +18,8 @@
 // person without a company → contact only (R14). Nothing → nulls + the raw
 // string; the phase re-links later when discovery creates the client.
 
-import { extractEmailDomain, extractWebsiteDomain } from "@/lib/email-domain"
-import { isFreemailDomain } from "@/lib/ru-mail"
+import { extractEmailDomain, isFreemailDomain } from "@/lib/email-domain"
+import { domainLabelKey, indexCompanyDomains } from "@/lib/company-canonical"
 import { companyMatchKey, personMatchKey } from "@/lib/translit-ru"
 
 export type CounterpartyClient = {
@@ -78,15 +78,13 @@ export function buildCounterpartyIndex(
     clients: new Map(clients.map((c) => [c.id, c])),
     contacts: new Map(contacts.map((c) => [c.id, c])),
     clientsByKey: new Map(),
-    clientsByDomain: new Map(),
+    clientsByDomain: indexCompanyDomains(clients, contacts),
     contactsByEmail: new Map(),
     contactsByPersonKey: new Map(),
     contactsByHandle: new Map(),
   }
   for (const c of clients) {
     for (const n of [c.name, ...(c.aliases ?? [])]) add(idx.clientsByKey, companyMatchKey(n), c.id)
-    const domains = [c.webUrl ? extractWebsiteDomain(c.webUrl) : "", c.email ? extractEmailDomain(c.email) : ""]
-    for (const d of domains) if (d && !isFreemailDomain(d)) add(idx.clientsByDomain, d, c.id)
   }
   for (const p of contacts) {
     if (p.email) add(idx.contactsByEmail, p.email.trim().toLowerCase(), p.id)
@@ -96,14 +94,6 @@ export function buildCounterpartyIndex(
       const h = handleKey(n)
       if (h) add(idx.contactsByHandle, h, p.id)
       else add(idx.contactsByPersonKey, personMatchKey(n), p.id)
-    }
-    for (const e of p.extraEmails ?? []) {
-      const d = e.clientId ? extractEmailDomain(e.email) : ""
-      if (d && !isFreemailDomain(d)) add(idx.clientsByDomain, d, e.clientId!)
-    }
-    if (p.email && p.clientId) {
-      const d = extractEmailDomain(p.email)
-      if (d && !isFreemailDomain(d)) add(idx.clientsByDomain, d, p.clientId)
     }
   }
   return idx
@@ -213,11 +203,18 @@ export function resolveCounterparty(
     }
     if (nothingYet && !clientId && peer.email) {
       const d = extractEmailDomain(peer.email)
-      const c = d && !isFreemailDomain(d) ? unique(idx.clientsByDomain.get(d)) : null
+      const owners = idx.clientsByDomain.get(d)
+      let c = unique(owners)
+      if (!owners) {
+        const byLabel = unique(idx.clientsByKey.get(domainLabelKey(d)))
+        if (byLabel && !idx.clients.get(byLabel)?.webUrl && (!allowed || allowed.includes(byLabel))) {
+          c = byLabel
+        }
+      }
       const cc = contactId ? clientsOf(idx.contacts.get(contactId)!) : []
       if (c && (cc.length === 0 || cc.includes(c))) {
         clientId = c
-        via.push("peer_domain")
+        via.push(owners ? "peer_domain" : "peer_domain_label")
       }
     }
   }

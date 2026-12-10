@@ -371,13 +371,7 @@ Rules:
 
 ### 5.10 What runs automatically
 
-| Run | Schedule in the code | What it does |
-| --- | --- | --- |
-| Daily pipeline (`/api/cron/daily`) | 03:00 UTC | AI model prices and costs, AI chat notes into sources, then sync → parse → upload of all sources with «Авторазбор» on |
-| Topics run (`/api/cron/topics`) | Hourly. **Current test deployment: once a day, 08:00 UTC** | Only for organizations in topics mode «Тень» or «Включено»: sync and parse of new items, signals, topics, CRM checks, attention, cards, deals, deal state, delivery, Telegram pushes |
-| Notification checks (`/api/cron/notifications`) | Hourly at :15. **Current test deployment: once a day, 09:00 UTC** | Task reminders, AI limit notices, profile reminders, failing sources, Telegram copies held outside working hours |
-
-The test deployment is on the Vercel Hobby plan. Hourly crons need the Pro plan (`docs/todo/README.md`, item D8).
+Enable «Авторазбор» (Auto parse) on the mailbox so a scheduled run can pick up new mail. To create company and contact records from it, also enable «Создавать компании и контакты автоматически» (Create companies and contacts automatically). Members can see eligible topic cards after a topics run processes the mail with topics mode «Включено» (On). [Background jobs and schedules](./background-jobs.md)
 
 ---
 
@@ -740,4 +734,4 @@ After 1–2 weeks of shadow mode: **[Admin]** sets topics mode «Включен�
 | Parsing and topics stop in the middle of the day | Daily budget reached («Дневной бюджет ИИ исчерпан») | Wait for the next UTC day, or **[Admin]** raises the daily budget |
 | Topics mode cannot be switched to «Тень» | Profile minimum not complete (dialog «Профиль организации не заполнен») | The owner completes the profile; for a test organization use «Включить без профиля» with a reason |
 | No topic e-mails | Mode is not «Включено», or «Рассылка тем по почте для этой организации» is off, or the member switched the digest off | Check section 8, step 9, and `/account?tab=notifications` |
-| Notifications or topics come only once a day | Test deployment on Vercel Hobby: crons run daily | Move to the Pro plan and set the crons back to hourly (`docs/todo/README.md`, D8) |
+| Notifications or topics arrive later than expected | The relevant job may run infrequently, be suspended or have failed | Ask the platform admin to check the active schedule and last successful run. [Background jobs](./background-jobs.md) |

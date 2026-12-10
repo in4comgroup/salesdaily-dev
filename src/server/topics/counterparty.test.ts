@@ -99,6 +99,44 @@ describe("counterparty resolution (spec §6.2 step 1)", () => {
   })
 })
 
+describe("counterparty from a previously unclaimed business domain", () => {
+  const company = { id: "original", name: "NTechLab", aliases: null, webUrl: null, email: null }
+  const peer = { email: "d.balashov@ntechlab.com", name: "Демид Балашов", handle: null }
+
+  it("uses a unique stored company name or alias when the sender is new", () => {
+    for (const c of [company, { ...company, name: "Holding", aliases: ["NTechLab"] }]) {
+      expect(resolveCounterparty("НТехЛаб", peer, buildCounterpartyIndex([c], []))).toMatchObject({
+        clientId: company.id, contactId: null, via: ["peer_domain_label"],
+      })
+    }
+  })
+
+  it("respects known domain owners, ambiguous names and ambiguous ownership", () => {
+    const owner = { ...company, id: "owner", name: "Holding", email: "info@ntechlab.com" }
+    const resolve = (clients: Parameters<typeof buildCounterpartyIndex>[0]) =>
+      resolveCounterparty("НТехЛаб", peer, buildCounterpartyIndex(clients, []))
+    expect(resolve([company, owner])).toMatchObject({ clientId: owner.id, via: ["peer_domain"] })
+    expect(resolve([company, { ...company, id: "branch" }]).clientId).toBeNull()
+    expect(resolve([company, owner, { ...owner, id: "other-owner" }]).clientId).toBeNull()
+    expect(resolve([{ ...company, webUrl: "https://ntechlab.org" }]).clientId).toBeNull()
+  })
+
+  it.each([
+    ["Gmail", "gmail.com"], ["ABC", "abc.ru"], ["Github", "tenant.github.io"], ["Acme", "acme"],
+  ])("ignores weak domain evidence for %s", (name, domain) => {
+    const index = buildCounterpartyIndex([{ ...company, name }], [])
+    expect(resolveCounterparty("", { ...peer, email: "person@" + domain }, index).clientId).toBeNull()
+  })
+
+  it("keeps the peer's known company when a label points elsewhere", () => {
+    const other = { ...company, id: "other", name: "Other" }
+    const contact = { id: "person", name: peer.name, nameNative: null, aliases: null, email: null, clientId: other.id }
+    expect(resolveCounterparty("", peer, buildCounterpartyIndex([company, other], [contact]))).toMatchObject({
+      clientId: other.id, contactId: contact.id, via: ["peer_contact", "contact_client"],
+    })
+  })
+})
+
 describe("references and titles", () => {
   it("normalises reference numbers", () => {
     expect(normaliseReferenceValue("№124")).toBe("124")
