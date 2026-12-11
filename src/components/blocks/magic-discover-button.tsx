@@ -1,5 +1,6 @@
 "use client"
 
+import { defaultDiscoveryApplyInput } from "@/lib/discovery-default-pick"
 import { useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Loader, Wand2 } from "lucide-react"
@@ -12,14 +13,7 @@ import type { ApplyDiscoveryResult } from "@/app/api/discovery/apply/route"
 // with no preview UI: it scans, auto-selects, and applies in one shot.
 //   • period  → last day
 //   • already-scanned items are skipped (the default)
-//   • selection → mirrors the dialog's DEFAULT auto-selection exactly:
-//     companies/contacts are checked unless they're a likely duplicate or
-//     low confidence; links are checked unless low confidence. So Magic
-//     creates the same rows a user would get by opening the dialog and
-//     clicking Apply without touching any checkbox.
-//
-// Same preview→apply two-call sequence and payload shape as the dialog; only
-// the (now-default) selection and confirmation steps are removed.
+//   • selection → the default discovery input shared with automatic discovery.
 
 // Russian plural picker: forms = [one, few, many] (1 / 2–4 / 0,5–20).
 function plural(n: number, forms: [string, string, string]): string {
@@ -57,30 +51,8 @@ export function MagicDiscoverButton({
       }
       const preview = previewData as DiscoveryPreview
 
-      // 2. Auto-select using the dialog's DEFAULT rules: skip likely
-      // duplicates and low-confidence candidates; links skip only low
-      // confidence. (See <DiscoverDialog> startScan.)
-      const selectedClientKeys = preview.clientCandidates
-        .filter((c) => !c.possibleDuplicate && c.confidence !== "low")
-        .map((c) => c.normalisedKey)
-      // P5 (contact-company links): a possible move of a known contact is
-      // left for a person, like a possible duplicate.
-      const selectedContactEmails = preview.contactCandidates
-        .filter(
-          (c) =>
-            !c.possibleDuplicate &&
-            !c.possibleMove &&
-            c.confidence !== "low",
-        )
-        .map((c) => c.email)
-      const selectedLinks = preview.linkProposals
-        .filter((lp) => lp.confidence !== "low")
-        .map((lp) => ({ contact: lp.contact, client: lp.client }))
-
-      const totalSelected =
-        selectedClientKeys.length +
-        selectedContactEmails.length +
-        selectedLinks.length
+      const input = defaultDiscoveryApplyInput(preview)
+      const totalSelected = input.selectedClientKeys.length + input.selectedContactEmails.length + input.selectedLinks.length
 
       // 3. Apply — same payload the dialog builds. Always sent (even when
       // nothing is selected) so scannedRowIds get stamped exactly like the
@@ -89,21 +61,7 @@ export function MagicDiscoverButton({
       const applyRes = await fetch("/api/discovery/apply", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          selectedClientKeys,
-          selectedContactEmails,
-          contactNameOverrides: {},
-          selectedLinks,
-          scannedRowIds: preview.scannedRowIds,
-          candidates: {
-            clients: preview.clientCandidates,
-            contacts: preview.contactCandidates,
-          },
-          clientEnrichments: preview.clientEnrichments,
-          nativeNames: preview.nativeNames,
-          phones: preview.phones,
-          positions: preview.positions,
-        }),
+        body: JSON.stringify(input),
       })
       const applyData = await applyRes.json()
       if (!applyRes.ok) {

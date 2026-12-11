@@ -152,7 +152,10 @@ parse-time attribution), `org-identity-registry.ts`; pure helpers in
   domain such as `ntechlab.com` can identify a unique CRM name or alias
   (NTechLab) even when the mail spells it «НТехЛаб». The default selection
   links the contact to the existing company and fills its missing website.
-  Near matches are shown pre-unchecked with a warning.
+  Near matches are shown pre-unchecked with a warning. A contact writing from a new
+  business domain can be suggested as a move, including when the company is found
+  in the same scan. A link requires both records. Selecting a separate company
+  explicitly redirects the link to it when the duplicate candidate is unique.
 - Every candidate and link has a confidence (`high` / `medium` / `low`); low is
   pre-unchecked.
 - Apply order: create companies → enrich existing (fill blanks only) → create

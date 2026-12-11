@@ -1,9 +1,16 @@
 import { describe, expect, it, vi } from "vitest"
-import { defaultDiscoveryApplyInput } from "@/lib/discovery-default-pick"
-import { previewDiscoveryForOrg } from "./discovery-core"
+import { defaultDiscoveryApplyInput, selectableLink } from "@/lib/discovery-default-pick"
+import { applyDiscoveryForOrg, previewDiscoveryForOrg } from "./discovery-core"
 
-const { where } = vi.hoisted(() => ({ where: vi.fn() }))
-vi.mock("@/db/drizzle", () => ({ db: { select: () => ({ from: () => ({ where }) }) } }))
+const { where, values, propose } = vi.hoisted(() => ({
+  where: vi.fn(), values: vi.fn(), propose: vi.fn(),
+}))
+vi.mock("next/server", () => ({ after: vi.fn() }))
+vi.mock("@/db/drizzle", () => ({ db: {
+  select: () => ({ from: () => ({ where }) }),
+  insert: () => ({ values }),
+  update: () => ({ set: () => ({ where: vi.fn() }) }),
+} }))
 vi.mock("@/server/identity/own-org", () => ({ getOwnOrgContext: () => ({}) }))
 vi.mock("@/server/org-identity", () => ({
   ownOrgIdentityFromContext: () => ({
@@ -15,7 +22,7 @@ vi.mock("@/server/blocklist", () => ({
     isBlockedCompanyKey: () => false, isBlockedEmail: () => false, isBlockedDomain: () => false,
   }),
 }))
-vi.mock("@/server/contact-links", () => ({ loadContactAddressIndex: () => ({ addressesByContact: new Map() }) }))
+vi.mock("@/server/contact-links", () => ({ proposeFromDiscovery: propose, loadContactAddressIndex: () => ({ addressesByContact: new Map() }) }))
 vi.mock("@/server/identity/client-enrichment", () => ({ scheduleEnrichOnCreate: vi.fn() }))
 vi.mock("@/server/parsers/_shared", () => ({ cleanPhone: vi.fn() }))
 
@@ -64,5 +71,69 @@ describe("discovery of НТехЛаб from a parser-attributed website", () => {
   it("skips the fallback when the domain is registered to another client's mailbox", async () => {
     const owner = { ...company, id: "owner", name: "Holding", email: "hello@ntechlab.com" }
     expect((await preview([company, owner])).clientEnrichments).toEqual([])
+  })
+})
+
+describe("a known contact writes from a new employer", () => {
+  const org = "org"
+  const email = "bogdanov@crmexpert.team"
+  const previous = { ...company, id: "ast", name: "AST" }
+  const employer = { ...company, id: "crmexpert", name: "crmexpert", webUrl: "https://crmexpert.team" }
+  const known = {
+    id: "person", name: "Богданов Евгений Сергеевич", nameNative: "Богданов Евгений Сергеевич",
+    status: "active", clientId: previous.id, email: null,
+  }
+  async function previewMove(clients: ClientRow[], withEmployer = true) {
+    where.mockResolvedValueOnce([{ id: "mail", metadataJson: {
+      from: [{ email, name: email }], participantDetails: [{ email, nativeName: "Евгений Богданов" }],
+      organizations: withEmployer ? [{ name: "CRMEXPERT.TEAM", webUrl: employer.webUrl }] : [],
+    } }]).mockResolvedValueOnce(clients).mockResolvedValueOnce([known])
+    return previewDiscoveryForOrg(org)
+  }
+
+  it("keeps the existing person and resolves a same-run employer for the proposal", async () => {
+    const preview = await previewMove([previous])
+    const input = defaultDiscoveryApplyInput(preview)
+    expect(input.selectedContactEmails).toEqual([])
+    expect(input.selectedLinks).toEqual([])
+    expect(input.selectedClientKeys).toEqual([preview.clientCandidates[0].normalisedKey])
+    where.mockResolvedValueOnce([previous]).mockResolvedValueOnce([known]).mockResolvedValueOnce([])
+    const result = await applyDiscoveryForOrg(org, { userId: "operator" }, input)
+    expect(result).toMatchObject({ contactsCreated: 0, clientsCreated: 1, linksApplied: 0 })
+    expect(propose).toHaveBeenLastCalledWith(org, [expect.objectContaining({
+      contactId: known.id, toClientId: result.createdClients[0].id, email, sampleItemId: "mail",
+    })])
+  })
+
+  it("offers a domain-only move and skips an ambiguous destination", async () => {
+    const preview = await previewMove([previous], false)
+    expect(preview.contactCandidates[0].possibleMove).toMatchObject({ contactId: known.id, toCompanyName: "crmexpert.team" })
+    const ambiguous = await previewMove([previous, employer, { ...employer, id: "branch" }])
+    expect(ambiguous.contactCandidates[0].possibleMove).toBeNull()
+  })
+
+  it("links an explicitly selected new person to the selected branch, including older previews", async () => {
+    const clients = [previous, employer]
+    const preview = await previewMove(clients)
+    const input = defaultDiscoveryApplyInput(preview)
+    expect(input).toMatchObject({ selectedClientKeys: [], selectedContactEmails: [], selectedLinks: [] })
+    const [branch] = preview.clientCandidates
+    const [link] = preview.linkProposals
+    expect(selectableLink(link, new Set(), new Set()).blockedReason).toMatch(/Контакт не отмечен/)
+    expect(selectableLink(link, new Set(), new Set([email])).proposal.client).toEqual({ kind: "existing", id: employer.id })
+    const row = selectableLink(link, new Set([branch.normalisedKey]), new Set([email]))
+    expect(row).toMatchObject({ blockedReason: null, proposal: {
+      client: { kind: "new", normalisedKey: branch.normalisedKey }, clientName: branch.displayName,
+    } })
+    values.mockClear()
+    where.mockResolvedValueOnce(clients).mockResolvedValueOnce([known])
+      .mockImplementationOnce(() => values.mock.calls[1][0])
+      .mockImplementationOnce(() => values.mock.calls[0][0])
+      .mockResolvedValueOnce([])
+    const result = await applyDiscoveryForOrg(org, { userId: "operator" }, {
+      ...input, selectedClientKeys: [branch.normalisedKey], selectedContactEmails: [email],
+      selectedLinks: [{ contact: link.contact, client: link.client }],
+    })
+    expect(result).toMatchObject({ contactsCreated: 1, clientsCreated: 1, linksApplied: 1 })
   })
 })

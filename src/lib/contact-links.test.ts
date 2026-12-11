@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { companyMatchKey, personMatchKey } from "@/lib/translit-ru"
 import {
+  contactNameKeys,
   detectFarewell,
   effectiveLinks,
   emailsInText,
@@ -165,6 +166,38 @@ function item(o: Partial<RuleItem>): RuleItem {
 }
 
 describe("evaluateItemRules", () => {
+  it("recognises the author's move to an unknown business domain with a patronymic in the CRM", () => {
+    const idx = index()
+    const c = idx.contacts.get("c1")!
+    c.name = "Богданов Евгений Сергеевич"
+    for (const key of contactNameKeys(c)) idx.contactsByPersonKey.set(key, new Set([c.id]))
+    const email = "bogdanov@crmexpert.team"
+    const mail = item({
+      fromEmail: email,
+      participants: [{ email, name: email, role: "from" }],
+      details: new Map([[email, { nativeName: "Евгений Богданов", phone: null }]]),
+      organizations: [{ name: "CRMEXPERT.TEAM", key: "crmexpertteam", domain: "crmexpert.team" }],
+      text: "Я перешёл из AST.",
+    })
+    expect(evaluateItemRules(mail, idx, env(true))).toMatchObject([{
+      rule: "P2", kind: "moved", confidence: "medium", quote: mail.text,
+      contactId: c.id, toClientId: null, toCompanyName: "CRMEXPERT.TEAM",
+      pairKey: `addr:${c.id}:email:${email}`,
+    }])
+    expect(evaluateItemRules({ ...mail, organizations: [] }, idx, env())[0].toCompanyName).toBe("crmexpert.team")
+    expect(evaluateItemRules({ ...mail, fromEmail: "other@example.org" }, idx, env())).toEqual([])
+    expect(evaluateItemRules({ ...mail, text: "Добрый день!" }, idx, env())).toEqual([])
+    idx.clientsByDomain.set("crmexpert.team", new Set(["Y", "Z"]))
+    expect(evaluateItemRules(mail, idx, env())).toEqual([])
+  })
+
+  it("keeps ambiguous surname/patronymic pairs intact in contact name variants", () => {
+    const keys = (name: string) => contactNameKeys({ name, nameNative: null, aliases: null })
+    expect(keys("Евгений Сергеевич Богданов")).toContain(personMatchKey("Евгений Богданов"))
+    expect(keys("Евгений Сергеевич Абрамович")).toEqual([personMatchKey("Евгений Сергеевич Абрамович")])
+    expect(keys("Петрович Иван Богданов")).toEqual([personMatchKey("Петрович Иван Богданов")])
+  })
+
   it("P1: farewell with a new address at client Y → moved X → Y (high)", () => {
     const out = evaluateItemRules(
       item({

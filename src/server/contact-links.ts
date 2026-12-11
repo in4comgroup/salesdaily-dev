@@ -32,6 +32,7 @@ import {
   PARALLEL_ACTIVITY_DAYS,
   PROPOSAL_RULE_LABELS,
   PROPOSAL_SNOOZE_DAYS,
+  contactNameKeys,
   currentClientIds,
   effectiveLinks,
   evaluateItemRules,
@@ -61,7 +62,7 @@ import {
 } from "@/lib/contact-links"
 import { extractEmailDomain, extractWebsiteDomain } from "@/lib/email-domain"
 import { isFreemailDomain } from "@/lib/ru-mail"
-import { companyMatchKey, personMatchKey } from "@/lib/translit-ru"
+import { companyMatchKey } from "@/lib/translit-ru"
 
 // Contact ↔ company links over time (docs/specs/clients-contacts/04). The ONE
 // write path of `contact_company_link` + `contact.client_id` (= the primary
@@ -704,6 +705,9 @@ export async function decideProposal(
     .where(and(eq(contactLinkProposal.id, proposalId), eq(contactLinkProposal.organizationId, orgId)))
   if (!p) throw new ContactLinkError("not_found", "Предложение не найдено")
   if (p.status !== "pending") throw new ContactLinkError("invalid", "Предложение уже решено")
+  if (body.leaveOnly && p.toClientId) {
+    throw new ContactLinkError("invalid", "Для перехода уже найдена компания. Обновите предложение и проверьте его.")
+  }
   const now = new Date()
 
   if (body.decision === "snooze") {
@@ -730,16 +734,22 @@ export async function decideProposal(
   // «Создать компанию Y»: Y unknown → a new client (status initial).
   let toClientId = p.toClientId
   if (!toClientId && body.createCompanyName?.trim()) {
-    toClientId = randomUUID()
+    const name = body.createCompanyName.trim()
     const domain = p.newAddress && p.newAddressKind === "email" ? extractEmailDomain(p.newAddress) : ""
-    await db.insert(client).values({
-      id: toClientId,
-      name: body.createCompanyName.trim(),
-      webUrl: domain && !isFreemailDomain(domain) ? `https://${domain}` : null,
-      status: "initial",
-      userId,
-      responsibleUserId: userId,
-      organizationId: orgId,
+    toClientId = await db.transaction(async (tx) => {
+      if (domain && !isFreemailDomain(domain)) {
+        await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${orgId + ":" + domain}, 0))`)
+        const companies = await tx.select({ id: client.id, webUrl: client.webUrl }).from(client)
+          .where(and(eq(client.organizationId, orgId), notInArray(client.status, ["deleted", "blocked"])))
+        const matches = companies.filter((c) => c.webUrl && extractWebsiteDomain(c.webUrl) === domain)
+        if (matches.length === 1) return matches[0].id
+      }
+      const id = randomUUID()
+      await tx.insert(client).values({
+        id, name, webUrl: domain && !isFreemailDomain(domain) ? `https://${domain}` : null,
+        status: "initial", userId, responsibleUserId: userId, organizationId: orgId,
+      })
+      return id
     })
   }
   if (body.decision === "both" && !toClientId) throw new ContactLinkError("invalid", "Не указана вторая компания")
@@ -1141,13 +1151,13 @@ async function loadRuleIndex(orgId: string): Promise<RuleIndex> {
     for (const a of extra.addressesByContact.get(p.id) ?? []) {
       if (a.kind !== "email") continue
       add(idx.contactsByEmail, a.value, p.id)
-      if (a.clientId) idx.addressClient.set(a.value, a.clientId)
+      if (a.clientId) {
+        idx.addressClient.set(a.value, a.clientId)
+        const domain = extractEmailDomain(a.value)
+        if (!isFreemailDomain(domain)) add(idx.clientsByDomain, domain, a.clientId)
+      }
     }
-    for (const n of [p.name, p.nameNative ?? "", ...(p.aliases ?? [])]) {
-      if (!n || n.trim().startsWith("@")) continue
-      const k = personMatchKey(n)
-      if (k.length >= 2) add(idx.contactsByPersonKey, k, p.id)
-    }
+    for (const k of contactNameKeys(p)) add(idx.contactsByPersonKey, k, p.id)
   }
   return idx
 }
@@ -1210,7 +1220,7 @@ export async function scanItemForContactLinks(orgId: string, itemId: string, opt
     const { splitQuotedHistory, detectBounce, detectOutOfOffice } = await import("@/lib/ru-mail")
     const markdown = await getSourceItemMarkdown(itemId, { requireOrganizationId: orgId }).catch(() => null)
     const content = markdown ? messageContent(markdown) : ""
-    const own_text = content ? splitQuotedHistory(content).own || content : ""
+    const own_text = content ? splitQuotedHistory(content).own : ""
     const subject = typeof meta.subject === "string" ? meta.subject : null
     const probe = { subject, from: from?.email ?? null, body: content, date: (row.at ?? row.createdAt).toISOString() }
 
@@ -1223,7 +1233,7 @@ export async function scanItemForContactLinks(orgId: string, itemId: string, opt
     for (const o of Array.isArray(meta.organizations) ? (meta.organizations as Record<string, unknown>[]) : []) {
       const name = typeof o?.name === "string" ? o.name : ""
       const web = typeof o?.webUrl === "string" ? o.webUrl : ""
-      if (name) organizations.push({ key: companyMatchKey(name), domain: web ? extractWebsiteDomain(web) || null : null })
+      if (name) organizations.push({ name, key: companyMatchKey(name), domain: web ? extractWebsiteDomain(web) || null : null })
     }
 
     const item: RuleItem = {
@@ -1364,9 +1374,10 @@ async function notifyProposals(orgId: string, ids: readonly string[]): Promise<v
  */
 export async function proposeFromDiscovery(
   orgId: string,
-  entries: { contactId: string; fromClientId: string | null; email: string; toClientId: string | null; sampleItemId: string | null }[],
+  entries: { contactId: string; fromClientId: string | null; email: string; toClientId: string | null; toCompanyName?: string | null; sampleItemId: string | null }[],
 ): Promise<number> {
-  const drafts: ProposalDraft[] = entries.map((e) => {
+  let n = 0
+  for (const e of entries) {
     const d = {
       contactId: e.contactId,
       candidateContactId: null,
@@ -1374,16 +1385,21 @@ export async function proposeFromDiscovery(
       toClientId: e.toClientId,
       newAddressKind: "email" as const,
       newAddress: e.email.toLowerCase(),
-      toCompanyName: e.toClientId ? null : (extractEmailDomain(e.email) || null),
-      kind: (e.toClientId ? "moved" : "left") as ProposalKind,
+      toCompanyName: e.toClientId ? null : (e.toCompanyName || extractEmailDomain(e.email) || null),
+      kind: "moved" as const,
       confidence: "medium" as const,
       rule: "P5" as const,
       quote: null,
     }
-    return { ...d, pairKey: `addr:${e.contactId}:email:${d.newAddress}` }
-  })
-  let n = 0
-  for (const d of drafts) n += await storeProposals(orgId, [d], entries.find((e) => e.contactId === d.contactId)?.sampleItemId ?? null, new Date())
+    const pairKey = `addr:${e.contactId}:email:${d.newAddress}`
+    const inserted = await storeProposals(orgId, [{ ...d, pairKey }], e.sampleItemId, new Date())
+    n += inserted
+    if (!inserted && e.toClientId) {
+      await db.update(contactLinkProposal).set({ toClientId: e.toClientId, toCompanyName: null })
+        .where(and(eq(contactLinkProposal.organizationId, orgId), eq(contactLinkProposal.pairKey, pairKey),
+          eq(contactLinkProposal.status, "pending"), eq(contactLinkProposal.kind, "moved"), isNull(contactLinkProposal.toClientId)))
+    }
+  }
   return n
 }
 

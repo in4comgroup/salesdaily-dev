@@ -10,7 +10,8 @@ import { db } from "@/db/drizzle"
 import { client, contact, sourceItem, type EntityStatus } from "@/db/schema"
 import { scheduleEnrichOnCreate } from "@/server/identity/client-enrichment"
 import { and, eq, isNull, ne, or, sql, inArray, gte } from "drizzle-orm"
-import { companyMatchKey, personMatchKey } from "@/lib/translit-ru"
+import { contactNameKeys } from "@/lib/contact-links"
+import { companyMatchKey, personMatchKeys } from "@/lib/translit-ru"
 import {
   CompanyUnionFind,
   extractCompanySignals,
@@ -104,8 +105,8 @@ export type ContactCandidate = {
     email: string | null
   } | null
   /** P5 (docs/specs/clients-contacts/04 §4): the same name as an existing
-   *  contact of ANOTHER company, and the candidate's address belongs to a
-   *  known client Y (`toClientId`). Pre-unchecked; left unchecked, apply
+   *  contact of ANOTHER company, and the candidate has an address on a
+   *  business domain. The destination can be a same-run candidate. On apply, discovery
    *  writes a «Контакт сменил компанию?» proposal on that contact instead of
    *  creating a duplicate. */
   possibleMove?: {
@@ -114,6 +115,8 @@ export type ContactCandidate = {
     clientId: string
     clientName: string
     toClientId: string | null
+    toClientKey?: string
+    toCompanyName?: string
   } | null
 }
 
@@ -154,6 +157,7 @@ export type ClientRef =
 export type LinkProposal = {
   contact: ContactRef
   client: ClientRef
+  altClient?: { normalisedKey: string; displayName: string }
   contactName: string
   contactEmail: string
   clientName: string
@@ -368,6 +372,15 @@ function clientRefKey(ref: ClientRef): string {
   return ref.kind === "existing" ? `e:${ref.id}` : `n:${ref.normalisedKey}`
 }
 
+function uniqueAlternatives(candidates: ClientCandidate[]) {
+  const alternativeByClient = new Map<string, ClientCandidate | null>()
+  for (const candidate of candidates) {
+    const id = candidate.possibleDuplicate?.clientId
+    if (id) alternativeByClient.set(id, alternativeByClient.has(id) ? null : candidate)
+  }
+  return alternativeByClient
+}
+
 // ── previewDiscovery — single read-only scan ─────────────────────────
 
 export async function previewDiscoveryForOrg(
@@ -575,31 +588,15 @@ export async function previewDiscoveryForOrg(
   const movedByNameKey = new Map<string, { id: string; name: string; clientId: string }[]>()
   for (const c of existingContacts) {
     if (c.status === "deleted" || c.status === "blocked" || !c.clientId) continue
-    for (const n of [c.name, c.nameNative, ...(c.aliases ?? [])]) {
-      const k = personMatchKey(n ?? "")
-      if (k.length < 2) continue
+    for (const k of contactNameKeys(c)) {
       const arr = movedByNameKey.get(k) ?? []
       if (!arr.some((x) => x.id === c.id)) arr.push({ id: c.id, name: c.name, clientId: c.clientId })
       movedByNameKey.set(k, arr)
     }
   }
-  const clientIdsByDomain = new Map<string, Set<string>>()
-  const addDomain = (d: string, id: string) => {
-    if (!d || isFreemailDomain(d)) return
-    const set = clientIdsByDomain.get(d) ?? new Set<string>()
-    set.add(id)
-    clientIdsByDomain.set(d, set)
-  }
-  const clientNameById = new Map<string, string>()
-  for (const c of existingClients) {
-    if (c.status === "deleted" || c.status === "blocked") continue
-    clientNameById.set(c.id, c.name)
-    if (c.webUrl) addDomain(extractWebsiteDomain(c.webUrl), c.id)
-  }
-  for (const c of existingContacts) {
-    if (c.status === "deleted" || !c.clientId || !c.email) continue
-    addDomain(extractEmailDomain(c.email.trim().toLowerCase()), c.clientId)
-  }
+  const clientNameById = new Map(existingClients
+    .filter((c) => c.status !== "deleted" && c.status !== "blocked")
+    .map((c) => [c.id, c.name]))
 
   // ── 2. Aggregate companies + 3. participants in a single pass ───────
   type ClientBucket = {
@@ -951,18 +948,17 @@ export async function previewDiscoveryForOrg(
     const email = (c.email ?? "").trim().toLowerCase()
     const domain = email ? extractEmailDomain(email) : ""
     if (!domain) continue
-    const names = new Set<string>()
-    // personMatchKey transliterates + token-sorts, so "Богданов Евгений",
-    // "Евгений Богданов" and "Bogdanov Evgeniy" all collapse to one key —
-    // catching cross-script + name-order duplicates, not just exact spellings.
-    for (const n of [c.name, c.nameNative, ...(c.aliases ?? [])]) {
-      const norm = personMatchKey(n ?? "")
-      if (norm.length >= 2) names.add(norm)
-    }
+    const names = new Set(contactNameKeys(c))
     if (names.size === 0) continue
     const arr = existingByDomain.get(domain) ?? []
     arr.push({ id: c.id, name: c.name, email: c.email, names })
     existingByDomain.set(domain, arr)
+  }
+
+  const candidateByDomain = new Map<string, ClientCandidate | null>()
+  for (const candidate of clientCandidates) {
+    const domain = candidate.inferredWebUrl && extractWebsiteDomain(candidate.inferredWebUrl)
+    if (domain) candidateByDomain.set(domain, candidateByDomain.has(domain) ? null : candidate)
   }
 
   const contactCandidates: ContactCandidate[] = Array.from(
@@ -975,11 +971,7 @@ export async function previewDiscoveryForOrg(
       // matches an existing contact's technical OR native name AND they share
       // an email domain — corroboration that avoids merging distinct people
       // who happen to share a common name.
-      const candNames = new Set<string>()
-      for (const n of [b.bestName, nativeName ?? ""]) {
-        const norm = personMatchKey(n)
-        if (norm.length >= 2) candNames.add(norm)
-      }
+      const candNames = new Set([b.bestName, nativeName ?? ""].flatMap(personMatchKeys))
       const domain = extractEmailDomain(b.email)
       let possibleDuplicate: ContactCandidate["possibleDuplicate"] = null
       if (domain && candNames.size > 0) {
@@ -997,23 +989,27 @@ export async function previewDiscoveryForOrg(
           }
         }
       }
-      // P5 — same name as a contact of ANOTHER company; the candidate's
-      // domain belongs to a known client Y ≠ X (name alone never proposes).
+      // A unique name on a different business domain is a suggestion for review.
       let possibleMove: ContactCandidate["possibleMove"] = null
       if (!possibleDuplicate && domain && !isFreemailDomain(domain)) {
-        const ys = clientIdsByDomain.get(domain)
-        const toClientId = ys && ys.size === 1 ? [...ys][0] : null
-        for (const nm of candNames) {
-          const hits = movedByNameKey.get(nm) ?? []
-          if (hits.length !== 1 || !toClientId || hits[0].clientId === toClientId) continue
+        const owners = domainOwners.get(domain)
+        const candidate = candidateByDomain.get(domain)
+        const toClientId = owners?.size === 1 ? [...owners][0] : candidate?.possibleDuplicate?.clientId
+        const hits = new Map<string, { id: string; name: string; clientId: string }>()
+        for (const key of candNames) {
+          for (const hit of movedByNameKey.get(key) ?? []) hits.set(hit.id, hit)
+        }
+        const [hit] = hits.values()
+        const ambiguousDomain = (owners?.size ?? 0) > 1 || (!toClientId && candidate === null)
+        if (hits.size === 1 && !ambiguousDomain &&
+            (!toClientId || (clientNameById.has(toClientId) && hit.clientId !== toClientId))) {
           possibleMove = {
-            contactId: hits[0].id,
-            name: hits[0].name,
-            clientId: hits[0].clientId,
-            clientName: clientNameById.get(hits[0].clientId) ?? "—",
-            toClientId,
+            contactId: hit.id, name: hit.name, clientId: hit.clientId,
+            clientName: clientNameById.get(hit.clientId) ?? "—",
+            toClientId: toClientId ?? null,
+            toClientKey: toClientId ? undefined : candidate?.normalisedKey,
+            toCompanyName: toClientId ? undefined : candidate?.displayName || domain,
           }
-          break
         }
       }
       // Confidence: a person at a real company domain, or one mentioned more
@@ -1265,6 +1261,12 @@ export async function previewDiscoveryForOrg(
       ambiguous: arr.length > 1,
     })
   }
+  // An explicit choice to create a separate branch changes its dependent links.
+  const alternativeByClient = uniqueAlternatives(clientCandidates)
+  for (const link of linkProposals) {
+    const candidate = link.client.kind === "existing" && alternativeByClient.get(link.client.id)
+    if (candidate) link.altClient = { normalisedKey: candidate.normalisedKey, displayName: candidate.displayName }
+  }
   linkProposals.sort((a, b) => a.contactName.localeCompare(b.contactName))
 
   return {
@@ -1348,11 +1350,11 @@ export async function applyDiscoveryForOrg(
   // recognised as the same company and NOT re-created. www-insensitive via
   // extractWebsiteDomain. Defence-in-depth complement to the preview-side
   // canonicaliser (which already merges same-domain candidates within a run).
-  const existingClientByDomain = new Map<string, string>()
+  const existingClientByDomain = new Map<string, string | null>()
   for (const c of existingClients) {
     if (c.status === "deleted") continue
     const dom = c.webUrl ? extractWebsiteDomain(c.webUrl) : ""
-    if (dom && !existingClientByDomain.has(dom)) existingClientByDomain.set(dom, c.id)
+    if (dom) existingClientByDomain.set(dom, existingClientByDomain.has(dom) ? null : c.id)
   }
 
   const selectedClientKeys = new Set(input.selectedClientKeys)
@@ -1439,11 +1441,20 @@ export async function applyDiscoveryForOrg(
       updatedAt: now,
     }))
     await db.insert(client).values(rows)
-    for (const r of rows) {
+    for (const [i, r] of rows.entries()) {
       createdClients.push({ id: r.id, name: r.name })
-      const cand = insertClientCands.find((c) => c.displayName === r.name)
-      if (cand) newClientKeyToId.set(cand.normalisedKey, r.id)
+      newClientKeyToId.set(insertClientCands[i].normalisedKey, r.id)
     }
+  }
+
+  // A concurrent apply may have created the selected company since preview.
+  // Resolve its key just as for a company inserted in this run.
+  for (const c of input.candidates.clients) {
+    if (!selectedClientKeys.has(c.normalisedKey) || newClientKeyToId.has(c.normalisedKey) ||
+        ownOrg.isOwnCompanyKey(c.normalisedKey) || blocklist.isBlockedCompanyKey(c.normalisedKey)) continue
+    const domain = c.inferredWebUrl && extractWebsiteDomain(c.inferredWebUrl)
+    const id = (domain && existingClientByDomain.get(domain)) || existingClientByKey.get(c.normalisedKey)?.id
+    if (id) newClientKeyToId.set(c.normalisedKey, id)
   }
 
   // ── 1b/1c. Enrich EXISTING clients (fill-blanks only, never overwrite) ──
@@ -1509,7 +1520,7 @@ export async function applyDiscoveryForOrg(
   // (status flipped back, blanks filled, stale clientId cleared) instead of
   // inserted as a duplicate. Mirrors the preview-side `existingContactEmails`.
   const existingContacts = await db
-    .select({ id: contact.id, email: contact.email, status: contact.status })
+    .select({ id: contact.id, email: contact.email, status: contact.status, clientId: contact.clientId })
     .from(contact)
     .where(eq(contact.organizationId, activeOrgId))
   const existingContactEmails = new Set<string>()
@@ -1541,21 +1552,24 @@ export async function applyDiscoveryForOrg(
   )
   // P5: unchecked «Возможно, это C из X» candidates → a pending proposal on C.
   {
-    const moves = input.candidates.contacts.filter(
-      (c) => c.possibleMove && !selectedContactEmails.has(c.email) && !existingContactEmails.has(c.email),
-    )
-    if (moves.length > 0) {
-      await proposeFromDiscovery(
-        activeOrgId,
-        moves.map((c) => ({
-          contactId: c.possibleMove!.contactId,
-          fromClientId: c.possibleMove!.clientId,
-          toClientId: c.possibleMove!.toClientId ?? null,
-          email: c.email,
-          sampleItemId: c.sampleSourceItemIds[0] ?? null,
-        })),
-      ).catch((e) => console.error("[discovery] P5 proposals failed", e))
-    }
+    const liveMoveTargets = new Set(existingClients.filter((c) => c.status !== "deleted" && c.status !== "blocked").map((c) => c.id))
+    const previousCompany = new Map(existingContacts
+      .filter((c) => c.status !== "deleted" && c.status !== "blocked").map((c) => [c.id, c.clientId]))
+    const moves = input.candidates.contacts.flatMap((c) => {
+      const move = c.possibleMove
+      if (!move?.clientId || !move.contactId || selectedContactEmails.has(c.email) || existingContactEmails.has(c.email) ||
+          previousCompany.get(move.contactId) !== move.clientId || blocklist.isBlockedEmail(c.email) ||
+          ownOrg.isOwnEmail(c.email)) return []
+      const key = move.toClientKey
+      const existingTarget = key ? existingClientByKey.get(key)?.id : null
+      const toClientId = move.toClientId ?? (key && newClientKeyToId.get(key)) ?? existingTarget
+      if (toClientId === move.clientId || (move.toClientId && !liveMoveTargets.has(move.toClientId))) return []
+      return [{
+        contactId: move.contactId, fromClientId: move.clientId, toClientId: toClientId ?? null,
+        toCompanyName: move.toCompanyName, email: c.email, sampleItemId: c.sampleSourceItemIds[0] ?? null,
+      }]
+    })
+    if (moves.length) await proposeFromDiscovery(activeOrgId, moves)
   }
   const overrides = input.contactNameOverrides ?? {}
   // email → native-language name for this apply (lowercased keys).
@@ -1667,8 +1681,12 @@ export async function applyDiscoveryForOrg(
   // live company → that company (safety net for an older preview that still
   // links to the candidate; bug 2026-11-27, maslov.agency).
   const liveClientIds = new Set(existingClients.filter((c) => c.status !== "deleted").map((c) => c.id))
+  const alternatives = uniqueAlternatives(input.candidates.clients)
   const resolveClient = (ref: ClientRef): string | null => {
-    if (ref.kind === "existing") return ref.id
+    if (ref.kind === "existing") {
+      const alt = alternatives.get(ref.id)
+      return (alt && newClientKeyToId.get(alt.normalisedKey)) || ref.id
+    }
     const created = newClientKeyToId.get(ref.normalisedKey)
     if (created) return created
     const cand = input.candidates.clients.find((c) => c.normalisedKey === ref.normalisedKey)

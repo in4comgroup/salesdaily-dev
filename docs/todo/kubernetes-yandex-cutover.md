@@ -4,7 +4,7 @@ Status as of 2026-12-02. All three Kubernetes CronJobs returned `ok: true` when 
 
 ## Kubernetes acceptance
 
-- [ ] Confirm `SUSPEND=False` for all three CronJobs. After the first scheduled runs at 03:00, 08:00, and 09:00 UTC, check that `LAST SCHEDULE` advanced and each corresponding Job reached `1/1` completions. If Vercel schedules process the same live sources or notify the same recipients, disable the duplicate schedules before letting Kubernetes take over. [Background job rollout](../deploy/README.md#enable-v2-background-jobs)
+- [ ] Confirm `SUSPEND=False` for all three CronJobs. After each job’s first scheduled run, check that `LAST SCHEDULE` advanced and each corresponding Job reached `1/1` completions. If Vercel schedules process the same live sources or notify the same recipients, disable the duplicate schedules before letting Kubernetes take over. [Background job rollout](../deploy/README.md#enable-v2-background-jobs)
 - [ ] Compare organization, user, company, and deal counts with the Neon snapshot. Verify the Drizzle migration journal. Through the public hostname, sign in with email OTP and test Cyrillic company search. [Development deployment checks](../deploy/README.md#4-deploy-and-check-the-development-environment)
 - [ ] Open a document and an avatar imported from the previous environment to confirm that the original object keys still resolve. Upload and download a new document through the app if this round trip has yet to be verified. [File migration](../deploy/README.md#3-copy-files-and-configure-v2)
 - [ ] If Telegram is in use, verify that each active bot webhook points to the new public hostname and accepts an incoming message. [Integration cutover](../deploy/README.md#3-copy-files-and-configure-v2)

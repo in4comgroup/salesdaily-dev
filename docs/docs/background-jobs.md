@@ -15,7 +15,7 @@ To shorten the wait from incoming mail to a topic card, adjust the **topics** sc
 
 ## Check the active schedule and last successful run
 
-The Kubernetes manifest defines the schedules and time zone. Applying it sets all three jobs to `suspend: true`. Inspect the live cluster to see which jobs are enabled and when each last ran successfully. [CronJob manifest](../../deploy/k8s/cronjobs.yaml) · [Rollout and activation](../deploy/README.md#enable-v2-background-jobs)
+The Kubernetes manifest defines the schedules and time zone. Applying it enables scheduled runs for all three jobs (`suspend: false`). Inspect the live cluster to see which jobs are enabled and when each last ran successfully. [CronJob manifest](../../deploy/k8s/cronjobs.yaml) · [Rollout and activation](../deploy/README.md#enable-v2-background-jobs)
 
 ```bash
 kubectl -n salesdaily get cronjob crm-daily-pipeline crm-topics-pipeline crm-notifications \

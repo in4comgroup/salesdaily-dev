@@ -6,6 +6,7 @@ import {
   isDefaultClientPick,
   isDefaultContactPick,
   isDefaultLinkPick,
+  selectableLink,
 } from "@/lib/discovery-default-pick"
 import {
   Dialog,
@@ -221,33 +222,25 @@ export function DiscoverDialog({
     )
   }, [preview, contactFilter])
 
+  const selectedClients = useMemo(() => new Set((preview?.clientCandidates ?? [])
+    .filter((c) => clientChecked[c.normalisedKey]).map((c) => c.normalisedKey)), [preview, clientChecked])
+  const selectedContacts = useMemo(() => new Set((preview?.contactCandidates ?? [])
+    .filter((c) => contactChecked[c.email]).map((c) => c.email)), [preview, contactChecked])
+  const linkRows = useMemo(() => (preview?.linkProposals ?? []).map((link) => ({
+    key: linkKey(link), ...selectableLink(link, selectedClients, selectedContacts),
+  })), [preview, selectedClients, selectedContacts])
   const filteredLinks = useMemo(() => {
-    if (!preview) return []
     const q = linkFilter.trim().toLowerCase()
-    if (!q) return preview.linkProposals
-    return preview.linkProposals.filter(
-      (l) =>
-        l.contactName.toLowerCase().includes(q) ||
-        l.contactEmail.toLowerCase().includes(q) ||
-        l.clientName.toLowerCase().includes(q),
-    )
-  }, [preview, linkFilter])
-
-  // ── Counts ──────────────────────────────────────────────────────────
-  const selectedClientCount = useMemo(
-    () => Object.values(clientChecked).filter(Boolean).length,
-    [clientChecked],
-  )
-  const selectedContactCount = useMemo(
-    () => Object.values(contactChecked).filter(Boolean).length,
-    [contactChecked],
-  )
-  const selectedLinkCount = useMemo(
-    () => Object.values(linkChecked).filter(Boolean).length,
-    [linkChecked],
-  )
-  const totalSelected =
-    selectedClientCount + selectedContactCount + selectedLinkCount
+    return linkRows.filter(({ proposal: l }) => !q || l.contactName.toLowerCase().includes(q) ||
+      l.contactEmail.toLowerCase().includes(q) || l.clientName.toLowerCase().includes(q))
+  }, [linkRows, linkFilter])
+  const selectedLinks = useMemo(() => linkRows.filter((r) => !r.blockedReason && linkChecked[r.key])
+    .map(({ proposal }) => ({ contact: proposal.contact, client: proposal.client })), [linkRows, linkChecked])
+  const selectedClientCount = selectedClients.size
+  const selectedContactCount = selectedContacts.size
+  const selectedLinkCount = selectedLinks.length
+  const totalSelected = selectedClientCount + selectedContactCount + selectedLinkCount
+  const hasMoveProposal = preview?.contactCandidates.some((c) => c.possibleMove && !selectedContacts.has(c.email))
 
   // ── Apply ───────────────────────────────────────────────────────────
   const apply = useCallback(
@@ -255,30 +248,14 @@ export function DiscoverDialog({
       if (!preview) return
       setPhase("applying")
       try {
-        const selectedClientKeys = markReviewedOnly
-          ? []
-          : Object.entries(clientChecked)
-              .filter(([, v]) => v)
-              .map(([k]) => k)
-        const selectedContactEmails = markReviewedOnly
-          ? []
-          : Object.entries(contactChecked)
-              .filter(([, v]) => v)
-              .map(([k]) => k)
-        const selectedLinks = markReviewedOnly
-          ? []
-          : preview.linkProposals
-              .filter((lp) => linkChecked[linkKey(lp)])
-              .map((lp) => ({ contact: lp.contact, client: lp.client }))
-
         const res = await fetch("/api/discovery/apply", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
-            selectedClientKeys,
-            selectedContactEmails,
+            selectedClientKeys: markReviewedOnly ? [] : [...selectedClients],
+            selectedContactEmails: markReviewedOnly ? [] : [...selectedContacts],
             contactNameOverrides,
-            selectedLinks,
+            selectedLinks: markReviewedOnly ? [] : selectedLinks,
             scannedRowIds: preview.scannedRowIds,
             candidates: {
               clients: preview.clientCandidates,
@@ -311,7 +288,7 @@ export function DiscoverDialog({
         setPhase("preview")
       }
     },
-    [preview, clientChecked, contactChecked, contactNameOverrides, linkChecked, onApplied, reset],
+    [preview, selectedClients, selectedContacts, contactNameOverrides, selectedLinks, onApplied, reset],
   )
 
   // Per-candidate block (owner only). Posts the derived {kind,value} and
@@ -546,19 +523,19 @@ export function DiscoverDialog({
                 onToggleVisible={(next) =>
                   setLinkChecked((prev) => {
                     const out = { ...prev }
-                    for (const l of filteredLinks) out[linkKey(l)] = next
+                    for (const row of filteredLinks) if (!row.blockedReason) out[row.key] = next
                     return out
                   })
                 }
                 empty={preview.linkProposals.length === 0}
                 emptyLabel="Нет предложений по связям."
               >
-                {filteredLinks.map((l) => {
-                  const k = linkKey(l)
+                {filteredLinks.map(({ key: k, proposal, blockedReason }) => {
                   return (
                     <LinkRow
                       key={k}
-                      proposal={l}
+                      proposal={proposal}
+                      blockedReason={blockedReason}
                       checked={!!linkChecked[k]}
                       onToggle={(v) =>
                         setLinkChecked((prev) => ({ ...prev, [k]: v }))
@@ -576,8 +553,8 @@ export function DiscoverDialog({
               <Button variant="outline" onClick={() => apply(true)}>
                 Отметить все проверенными
               </Button>
-              <Button onClick={() => apply(false)} disabled={totalSelected === 0}>
-                Применить ({totalSelected})
+              <Button onClick={() => apply(false)} disabled={totalSelected === 0 && !hasMoveProposal}>
+                Применить{totalSelected > 0 ? ` (${totalSelected})` : ""}
               </Button>
             </DialogFooter>
           </>
@@ -799,13 +776,11 @@ function ContactRow({
         {possibleMove && (
           <div className="space-y-0.5">
             <Badge className="text-[10px] px-1 py-0 bg-amber-500/15 text-amber-600 dark:text-amber-400 border-amber-500/30">
-              Возможно, это {possibleMove.name} из {possibleMove.clientName}
+              Возможно, это {possibleMove.name} из {possibleMove.clientName}{possibleMove.toCompanyName && ` — перешёл в ${possibleMove.toCompanyName}?`}
             </Badge>
-            {!checked && (
-              <div className="text-[11px] text-muted-foreground">
-                Не отмечено — предложим решение в карточке контакта
-              </div>
-            )}
+            <div className="text-[11px] text-muted-foreground">
+              {checked ? "Будет создан отдельный контакт" : "Переход можно подтвердить в карточке контакта"}
+            </div>
           </div>
         )}
       </div>
@@ -816,9 +791,11 @@ function ContactRow({
 
 function LinkRow({
   proposal,
+  blockedReason,
   checked,
   onToggle,
 }: {
+  blockedReason: string | null
   proposal: LinkProposal
   checked: boolean
   onToggle: (next: boolean) => void
@@ -828,7 +805,8 @@ function LinkRow({
   return (
     <div className="grid grid-cols-[auto_1fr_auto_1fr] items-center gap-2 py-2 px-2">
       <Checkbox
-        checked={checked}
+        checked={checked && !blockedReason}
+        disabled={!!blockedReason}
         onCheckedChange={(v) => onToggle(v === true)}
       />
       <div className="min-w-0">
@@ -860,8 +838,8 @@ function LinkRow({
           )}
           <ConfidenceBadge level={proposal.confidence} />
         </div>
-        <div className="text-xs text-muted-foreground truncate">
-          совпадение по: {proposal.matchedLabel}
+        <div className="text-xs text-muted-foreground">
+          {blockedReason ?? `совпадение по: ${proposal.matchedLabel}`}
         </div>
       </div>
     </div>

@@ -305,7 +305,7 @@ export function ContactLinkProposalCard({
               disabled={busy}
               onClick={() =>
                 void decide(
-                  { decision: "moved" },
+                  { decision: "moved", leaveOnly: true },
                   `Больше не работает в ${fromName}`,
                 )
               }
@@ -320,7 +320,7 @@ export function ContactLinkProposalCard({
                 onClick={() =>
                   void decide(
                     { decision: "moved", createCompanyName: p.toCompanyName },
-                    `Компания «${p.toCompanyName}» создана, контакт переведён`,
+                    `Контакт переведён в «${p.toCompanyName}»`,
                   )
                 }
               >

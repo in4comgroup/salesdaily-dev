@@ -108,7 +108,7 @@ For the result each job produces, its required settings and a read-only check of
 
 Deploy the v2 image with the synchronous cron routes first. The app container and jobs both read `CRON_SECRET` from `salesdaily/crm-env`. Ensure this deployment owns scheduling for the sources and recipients it processes.
 
-Validate and apply the manifests. They update the existing `crm-daily-pipeline` and create the topics and notification jobs. All three are suspended on apply.
+For routine schedule updates, validate and apply the manifest. It sets all three jobs to `suspend: false`. For the first cutover with manual checks, follow the paused procedure below first.
 
 ```bash
 kubectl apply --dry-run=server -f deploy/k8s/cronjobs.yaml
@@ -116,9 +116,10 @@ kubectl apply -f deploy/k8s/cronjobs.yaml
 kubectl -n salesdaily get cronjobs
 ```
 
-Run one job at a time to verify the application result while the schedules remain paused.
+For the first cutover, apply a suspended copy before the manual checks. Then run one job at a time to verify the application result.
 
 ```bash
+sed 's/suspend: false/suspend: true/' deploy/k8s/cronjobs.yaml | kubectl apply -f -
 for cron in crm-daily-pipeline crm-topics-pipeline crm-notifications; do
   job="${cron}-check-$(date +%s)"
   kubectl -n salesdaily create job "$job" --from="cronjob/$cron" || break
@@ -130,10 +131,8 @@ done
 The daily and topics responses include the run ID for the corresponding application journal. A non-success pipeline status produces HTTP 500, and topics produces HTTP 409 if another run is still in progress. The notification response includes the organization and check failure counts. Use the job and app logs to diagnose failures before enabling the schedules.
 
 ```bash
-for cron in crm-daily-pipeline crm-topics-pipeline crm-notifications; do
-  kubectl -n salesdaily patch cronjob "$cron" --type=merge -p '{"spec":{"suspend":false}}' || break
-done
+kubectl apply -f deploy/k8s/cronjobs.yaml
 kubectl -n salesdaily get cronjobs
 ```
 
-Reapplying the manifest restores `suspend: true`. The current schedules use UTC. Each CronJob has `concurrencyPolicy: Forbid` and a ten-minute starting deadline.
+The current schedules use UTC. Each CronJob has `concurrencyPolicy: Forbid` and a ten-minute starting deadline.

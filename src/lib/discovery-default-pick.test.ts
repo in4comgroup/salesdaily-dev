@@ -4,6 +4,7 @@ import {
   isDefaultClientPick,
   isDefaultContactPick,
   isDefaultLinkPick,
+  selectableLink,
 } from "./discovery-default-pick"
 import type { ClientCandidate, ContactCandidate, DiscoveryPreview, LinkProposal } from "@/server/discovery-core"
 
@@ -53,6 +54,13 @@ describe("discovery default pick", () => {
     ).toBe(false)
     expect(isDefaultLinkPick({ confidence: "low" })).toBe(false)
     expect(isDefaultLinkPick({ confidence: "medium" })).toBe(true)
+  })
+
+  it("requires both new records before a link can be selected", () => {
+    const proposal = link("person@example.org", "example", "high")
+    const people = new Set([proposal.contactEmail])
+    expect(selectableLink(proposal, new Set(), people).blockedReason).toMatch(/Компания не отмечена/)
+    expect(selectableLink(proposal, new Set(["example"]), people).blockedReason).toBeNull()
   })
 
   it("builds the apply input of the default choice and keeps every scanned row", () => {

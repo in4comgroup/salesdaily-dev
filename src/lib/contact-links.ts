@@ -11,7 +11,7 @@
 
 import { extractEmailDomain } from "@/lib/email-domain"
 import { isFreemailDomain } from "@/lib/ru-mail"
-import { personMatchKey } from "@/lib/translit-ru"
+import { personMatchKeys } from "@/lib/translit-ru"
 
 // ── Value lists ────────────────────────────────────────────────────────────
 
@@ -267,7 +267,7 @@ const FAREWELL_RE: RegExp[] = [
   /последн(?:ий|им)\s+(?:рабоч(?:ий|им)\s+)?д(?:ень|нём)/i,
   /больше\s+не\s+работа(?:ю|ет)/i,
   /(?:покидаю|покинул[аи]?|ухожу\s+из|ушл[аи]?\s+из|ушёл\s+из|уволил(?:ся|ась))/i,
-  /(?:я\s+)?перешл?(?:ёл|ел|а)\s+(?:работать\s+)?в\s/i,
+  /(?:я\s+)?переш(?:[её]л|ла|ли)\s+(?:работать\s+)?(?:в|из)\s/i,
   /(?:нов(?:ое|ом)\s+мест(?:о|е)\s+работы|моё\s+новое\s+место)/i,
   /\bno\s+longer\s+(?:with|work(?:s|ing)?\s+(?:at|for))\b/i,
   /\blast\s+(?:working\s+)?day\b/i,
@@ -343,7 +343,7 @@ export type RuleItem = {
   /** participantDetails: email → { phone, nativeName }. */
   details: Map<string, { phone: string | null; nativeName: string | null }>
   /** Company names the parser saw (organizations[].name) — P3. */
-  organizations: { key: string; domain: string | null }[]
+  organizations: { name?: string; key: string; domain: string | null }[]
 }
 
 export type ProposalDraft = {
@@ -400,7 +400,7 @@ export type RuleEnv = {
 
 /**
  * PURE. Proposals of one item (§4, rules P1–P4). Name alone never proposes:
- * P2 needs the other client's domain; P1 needs the farewell + a known author.
+ * P2 also accepts an unknown business domain when the sender describes a move.
  */
 export function evaluateItemRules(item: RuleItem, idx: RuleIndex, env: RuleEnv): ProposalDraft[] {
   const out: ProposalDraft[] = []
@@ -491,30 +491,33 @@ export function evaluateItemRules(item: RuleItem, idx: RuleIndex, env: RuleEnv):
     const email = p.email.toLowerCase()
     if (!email || env.isOwnEmail(email)) continue
     const y = clientOfAddress(idx, email)
-    if (!y) continue
-    const existingId = unique(idx.contactsByEmail.get(email))
-    const names = [p.name, item.details.get(email)?.nativeName ?? ""].filter(Boolean)
-    let cId: string | null = null
-    for (const n of names) {
-      const key = personMatchKey(n)
-      if (key.length < 2) continue
-      const hits = [...(idx.contactsByPersonKey.get(key) ?? [])].filter((id) => id !== existingId)
-      if (hits.length === 1) {
-        cId = hits[0]
-        break
+    const domain = domainOf(email)
+    if (!y) {
+      if (p.role !== "from" || email !== author || !farewell.found) continue
+      if (!domain || isFreemailDomain(domain) || idx.clientsByDomain.has(domain)) continue
+    }
+    const addressOwners = idx.contactsByEmail.get(email)
+    if (addressOwners && addressOwners.size > 1) continue
+    const existingId = unique(addressOwners)
+    const names = [p.name, item.details.get(email)?.nativeName ?? ""]
+    const matches = new Set<string>()
+    for (const key of names.flatMap(personMatchKeys)) {
+      for (const id of idx.contactsByPersonKey.get(key) ?? []) {
+        if (id !== existingId) matches.add(id)
       }
     }
+    const cId = unique(matches)
     if (!cId) continue
     const c = idx.contacts.get(cId)!
-    if (c.clientIds.length === 0 || c.clientIds.includes(y)) continue
+    if (c.clientIds.length === 0 || (y && c.clientIds.includes(y))) continue
     // The candidate record (when the address is already a contact) must not
     // belong to the same X, and must be at Y or nowhere.
     const cand = existingId ? idx.contacts.get(existingId) : null
-    if (cand && cand.clientIds.length > 0 && !cand.clientIds.includes(y)) continue
+    if (cand && cand.clientIds.length > 0 && (!y || !cand.clientIds.includes(y))) continue
     const x = c.clientIds[0]
     const phone = item.details.get(email)?.phone ?? null
     const samePhone = !!phone && !!c.phone && normalizeAddress("phone", phone) === normalizeAddress("phone", c.phone)
-    const parallel = env.recentFromClient(c.id, x)
+    const parallel = !!y && env.recentFromClient(c.id, x)
     push({
       contactId: c.id,
       candidateContactId: cand?.id ?? null,
@@ -522,11 +525,11 @@ export function evaluateItemRules(item: RuleItem, idx: RuleIndex, env: RuleEnv):
       toClientId: y,
       newAddressKind: "email",
       newAddress: email,
-      toCompanyName: null,
-      kind: cand ? "same_person" : parallel ? "second_company" : "moved",
-      confidence: samePhone ? "high" : "medium",
+      toCompanyName: y ? null : item.organizations.find((o) => o.domain === domain)?.name || domain,
+      kind: y && cand ? "same_person" : parallel ? "second_company" : "moved",
+      confidence: y && samePhone ? "high" : "medium",
       rule: parallel ? "P4" : "P2",
-      quote: null,
+      quote: y ? null : farewell.quote,
     })
   }
 
@@ -664,6 +667,8 @@ export type ProposalDecisionBody = {
   decision: ProposalDecision
   relation?: LinkRelation | null
   primaryClientId?: string | null
+  /** The user chose to end the previous link without selecting a destination. */
+  leaveOnly?: boolean
   /** «Создать компанию Y» (left / unknown Y): name of the new client. */
   createCompanyName?: string | null
 }
@@ -711,8 +716,7 @@ export function contactNameKeys(c: { name: string; nameNative: string | null; al
   const out = new Set<string>()
   for (const n of [c.name, c.nameNative ?? "", ...(c.aliases ?? [])]) {
     if (!n || n.trim().startsWith("@")) continue
-    const k = personMatchKey(n)
-    if (k.length >= 2) out.add(k)
+    for (const k of personMatchKeys(n)) out.add(k)
   }
   return [...out]
 }

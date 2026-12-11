@@ -85,3 +85,16 @@ export function personMatchKey(raw: string): string {
     .sort()
     .join(" ")
 }
+
+/** Contact move hints also accept a three-part name without its patronymic. */
+export function personMatchKeys(raw: string): string[] {
+  const full = personMatchKey(raw)
+  if (full.length < 2) return []
+  const words = raw.trim().split(/\s+/)
+  if (words.length !== 3) return [full]
+  const patronymic = /(?:ovich|evich|ich|ovna|evna|ichna)$/i
+  const middle = patronymic.test(transliterateRu(words[1]))
+  const last = patronymic.test(transliterateRu(words[2]))
+  if (middle === last) return [full]
+  return [full, personMatchKey(words[0] + " " + words[middle ? 2 : 1])]
+}
