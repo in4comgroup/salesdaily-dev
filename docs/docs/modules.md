@@ -394,6 +394,9 @@ links, proposals, merge).
   PROPOSE «Контакт сменил компанию?» (farewell / new address / same name at
   another client's domain / two companies in 60 days / discovery); a person
   decides «Перешёл», «Работает с обеими», «Это другой человек» or «Не сейчас».
+  Rescanning a pending move replaces evidence lost during a source reset and can
+  resolve an unavailable employer to a live company. Confirming a move fills
+  the primary email even if the contact previously had none.
   Company X then lists the person under «Бывшие» («теперь в Y»); open deals of
   X get a journal line and «Заменить в сделках». «Объединить с…» merges two
   records of one person.
@@ -444,6 +447,10 @@ IN4COM GmbH runs «Тендеры и конкурсы» with the go / no-go gate
   `docs/specs/topics/10-deal-status-from-topics.md`). A deal with no linked
   topic says so and offers «Связать тему»; the old discovery text is never
   shown as the status. Deal drawer tabs include «Документы».
+- The base signal pack recognizes explicit product demo requests
+  (`SALES_DEMO_REQUESTED`). Each organization can map this code to its first
+  sales stage. An original email subject can support quote-request evidence
+  together with the body.
 - Deals are created and moved by the topics deal bridge (deal proposals and
   stage confirmations; every write is journaled in `deal_activity`). Source
   trust (topics decision R26, step 1, 2026-11-19): the extraction prompt rule

@@ -3,6 +3,7 @@ import { CHAT_NOTE_ENVELOPE } from "@/lib/chat/ingest"
 
 /** A member's own message to the Telegram bot (telegram/04 Q20, TI6). */
 export const TELEGRAM_NOTE_ENVELOPE = "Заметка сотрудника о клиенте, отправленная боту в Telegram (пересказ)"
+import { stripReplyPrefixes } from "@/lib/ru-mail/quotes"
 import { z } from "zod"
 import type { AntiCue } from "@/lib/signals/types"
 import { getTopicsOrgPrompt } from "@/server/identity/prompt-context"
@@ -224,7 +225,7 @@ function attributeBlock(attributes: readonly PromptAttribute[]): string {
 const INSTRUCTIONS = `Ты — аналитик деловой переписки CRM. «Мы» — компания-пользователь CRM (указана в конверте как «Наша компания»). Ты получаешь ОДНО сообщение (письмо, сообщение в чате, документ) и находишь в нём сигналы из списка кодов ниже.
 
 ПРАВИЛА
-1. Доказательство или ничего. Каждый код подтверждается дословной цитатой (evidence) из текста ЭТОГО сообщения. Нет цитаты — нет кода. Пустой результат — норма: в большинстве сообщений сигналов нет.
+1. Доказательство или ничего. Каждый код подтверждается дословной цитатой (evidence) из текста ЭТОГО сообщения. У нового письма тема тоже может служить цитатой: «Запрос на КП» в теме и конкретная потребность в тексте подтверждают запрос предложения. У ответа или пересылки не цитируй унаследованную тему. Нет цитаты — нет кода. Пустой результат — норма: в большинстве сообщений сигналов нет.
 2. Оцениваешь только это сообщение. Цитируемая история переписки (ниже «От:», «-----Исходное сообщение-----», «… написал(а):», «… пишет:», строки с «>», «On … wrote:») — только контекст: из неё не берутся ни коды, ни evidence.
 3. Код описывает то, что делает АВТОР сообщения. Наша собственная инициатива (наши письма, наши предложения) никогда не является сигналом клиента; на наших сообщениях ставятся только коды состояния, помеченные «Код состояния».
 4. Пересланное сообщение: автор — исходный отправитель (заголовок «Пересылаемое сообщение», forwarded from), а не сотрудник, который его переслал. Пересланное письмо клиента — слова самого клиента, а не пересказ (правило 12).
@@ -461,6 +462,8 @@ export type NormalizedSignal = ExtractionOutput["signals"][number] & {
 
 export type NormalizedExtraction = Omit<ExtractionOutput, "signals"> & {
   signals: NormalizedSignal[]
+  /** Original mail subject eligible as author evidence alongside the body. */
+  authoredSubject?: string
   /** Codes the model returned that were not in the prompt. */
   unknownCodes: string[]
   /** Attribute codes the model returned that are not registry message attributes. */
@@ -475,12 +478,18 @@ export function normalizeExtraction(
   output: ExtractionOutput,
   opts: {
     allowedCodes: readonly string[]
+    envelope?: ExtractionEnvelope
     attributes: readonly PromptAttribute[]
     text: string
     /** Retired code → successor (spec §5.4 rule 1: retired codes map to their successor). */
     successors?: ReadonlyMap<string, string>
   },
 ): NormalizedExtraction {
+  const env = opts.envelope
+  const subject = env?.subject?.trim()
+  const authoredSubject = subject && (env?.provider === "nylas" || env?.provider === "imap")
+    && !env.forwardedBy && !env.originalAuthor && stripReplyPrefixes(subject) === subject ? subject : undefined
+  const evidenceText = authoredSubject ? authoredSubject + "\n" + opts.text : opts.text
   const allowed = new Set(opts.allowedCodes)
   const unknownCodes: string[] = []
   const signals: NormalizedSignal[] = []
@@ -497,7 +506,7 @@ export function normalizeExtraction(
     const key = `${code}:${s.subjectIndex}`
     if (seen.has(key)) continue
     seen.add(key)
-    signals.push({ ...s, code, evidenceFound: evidenceInText(s.evidence, opts.text) })
+    signals.push({ ...s, code, evidenceFound: evidenceInText(s.evidence, evidenceText) })
     if (signals.length >= EXTRACTION_LIMITS.signals) break
   }
   const groups = new Set<string>()
@@ -516,6 +525,7 @@ export function normalizeExtraction(
   })
   return {
     ...output,
+    ...(authoredSubject ? { authoredSubject } : {}),
     signals,
     attributes,
     subjects: output.subjects.slice(0, EXTRACTION_LIMITS.subjects),

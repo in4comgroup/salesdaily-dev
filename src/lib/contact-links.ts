@@ -398,6 +398,29 @@ export type RuleEnv = {
   recentFromClient: (contactId: string, clientId: string) => boolean
 }
 
+/** Resolve an explicitly named former employer before using the sender's address. */
+function departureClient(item: RuleItem, idx: RuleIndex, person: RuleContact, author: string): string | null {
+  const match = /(?:переш(?:[её]л|ла|ли)\s+(?:работать\s+)?из|уш[её]л\s+из|ушла\s+из|ухожу\s+из)\s+(?:компании\s+)?[«"“]?([^\n]+)/iu.exec(item.text)
+  if (match) {
+    const phrase = match[1].toLowerCase()
+    const matches = new Set<string>()
+    const namesEmployer = (value?: string) => {
+      const name = value?.trim().toLowerCase()
+      return !!name && phrase.startsWith(name) && !/^[\p{L}\p{N}]/u.test(phrase.slice(name.length))
+    }
+    for (const id of person.clientIds) if (namesEmployer(idx.clientNames.get(id))) matches.add(id)
+    for (const org of item.organizations) {
+      if (!namesEmployer(org.name)) continue
+      for (const id of idx.clientsByKey.get(org.key) ?? []) {
+        if (person.clientIds.includes(id)) matches.add(id)
+      }
+    }
+    return unique(matches)
+  }
+  const id = clientOfAddress(idx, author) ?? person.clientIds[0]
+  return person.clientIds.includes(id) ? id : null
+}
+
 /**
  * PURE. Proposals of one item (§4, rules P1–P4). Name alone never proposes:
  * P2 also accepts an unknown business domain when the sender describes a move.
@@ -415,8 +438,8 @@ export function evaluateItemRules(item: RuleItem, idx: RuleIndex, env: RuleEnv):
   // P1 — farewell / auto-reply «больше не работаю» / bounce.
   const farewell = detectFarewell(item.text)
   const leaving = item.signalCodes.includes("CONTACT_LEAVING") || farewell.found
-  if (authorContact && leaving && authorContact.clientIds.length > 0) {
-    const x = (author && clientOfAddress(idx, author)) || authorContact.clientIds[0]
+  const x = authorContact && author && leaving ? departureClient(item, idx, authorContact, author) : null
+  if (authorContact && x) {
     const known = new Set([author, ...(authorContact.email ? [authorContact.email.toLowerCase()] : [])])
     const fresh = emailsInText(item.text).filter(
       (e) => !known.has(e) && !env.isOwnEmail(e) && !idx.contactsByEmail.has(e),

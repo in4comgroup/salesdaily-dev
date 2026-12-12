@@ -262,6 +262,7 @@ export function postprocessExtraction(
 
   // Rules 1–3: keep or drop each returned code.
   const kept: InstanceDraft[] = []
+  const ownEvidence = out.authoredSubject ? out.authoredSubject + "\n" + (item.ownText ?? "") : item.ownText
   for (const s of out.signals) {
     const drop = (reason: SignalDropReason) =>
       dropped.push({ code: s.code, reason, evidence: excerpt(s.evidence) })
@@ -287,7 +288,7 @@ export function postprocessExtraction(
       drop("evidence_not_found")
       continue
     }
-    if (item.ownText !== null && item.ownText !== item.text && !evidenceInText(s.evidence, item.ownText)) {
+    if (item.ownText !== null && item.ownText !== item.text && !evidenceInText(s.evidence, ownEvidence ?? "")) {
       drop("evidence_in_quote")
       continue
     }

@@ -4,6 +4,11 @@ Work that is decided but **not scheduled**. Each item names its source in the sp
 
 Last update: 2026-12-02.
 
+## Staging verification
+
+- [Reprocess the OpenPet, NTechLab and Bogdanov emails](mail-reprocessing-staging.md)
+- [Rotate the Yandex AI Studio and S3 credentials used for mail testing](mail-reprocessing-staging.md#смена-ключей-после-проверки)
+
 ## AI billing
 
 - [Yandex AI Studio billing reconciliation](yandex-billing-reconciliation.md)

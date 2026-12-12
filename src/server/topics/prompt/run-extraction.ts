@@ -126,6 +126,7 @@ export async function runExtraction(args: {
       allowedCodes: sys.codes,
       attributes: promptSet.attributes,
       text: args.text,
+      envelope: args.envelope,
       successors: args.successors,
     }),
     variant,

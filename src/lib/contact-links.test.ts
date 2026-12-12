@@ -211,6 +211,16 @@ describe("evaluateItemRules", () => {
     expect(out).toHaveLength(1)
     expect(out[0]).toMatchObject({ contactId: "c1", fromClientId: "X", toClientId: "Y", kind: "moved", rule: "P1", confidence: "high", newAddress: "ivan.petrov@beta.example" })
   })
+  it("uses the explicitly named former employer even when the sender is already known at the new one", () => {
+    const idx = index()
+    const mail = item({
+      fromEmail: "ivan@alpha.example", text: "Я перешёл из Бета на новое место работы.",
+      organizations: [{ name: "Бета", key: companyMatchKey("Бета"), domain: null }],
+    })
+    expect(evaluateItemRules(mail, idx, env())).toEqual([])
+    idx.contacts.get("c1")!.clientIds.push("Y")
+    expect(evaluateItemRules(mail, idx, env())).toMatchObject([{ kind: "left", fromClientId: "Y" }])
+  })
   it("P1: farewell without a known company → left (company unknown)", () => {
     const out = evaluateItemRules(
       item({ fromEmail: "ivan@alpha.example", text: "Я больше не работаю в компании, пишите на ivan@newco.example" }),

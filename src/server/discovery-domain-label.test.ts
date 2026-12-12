@@ -91,6 +91,16 @@ describe("a known contact writes from a new employer", () => {
     return previewDiscoveryForOrg(org)
   }
 
+  it("assigns the sender domain only to its named owner when the message mentions two employers", async () => {
+    where.mockResolvedValueOnce([{ id: "mail", metadataJson: {
+      from: [{ email, name: "Евгений Богданов" }], companies: ["AST", "CRMEXPERT.TEAM"],
+      organizations: [{ name: "CRMEXPERT.TEAM", webUrl: employer.webUrl }],
+    } }]).mockResolvedValueOnce([]).mockResolvedValueOnce([])
+    const result = await previewDiscoveryForOrg(org)
+    expect(result.clientCandidates.find((c) => c.displayName === "AST")?.inferredWebUrl).toBeNull()
+    expect(result.linkProposals[0].clientName).toBe("CRMEXPERT.TEAM")
+  })
+
   it("keeps the existing person and resolves a same-run employer for the proposal", async () => {
     const preview = await previewMove([previous])
     const input = defaultDiscoveryApplyInput(preview)

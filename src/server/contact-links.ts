@@ -4,7 +4,7 @@ import { contactDisplayName } from "@/lib/contact-names"
 import { contactDisplaySql } from "@/server/contact-display"
 
 import { randomUUID } from "node:crypto"
-import { and, desc, eq, gt, inArray, isNull, lte, ne, notInArray, or, sql } from "drizzle-orm"
+import { and, desc, eq, gt, inArray, isSQLWrapper, isNull, lte, ne, notInArray, or, sql } from "drizzle-orm"
 import { db } from "@/db/drizzle"
 import {
   cardContact,
@@ -92,8 +92,8 @@ export class ContactLinkError extends Error {
 
 type ContactRec = typeof contact.$inferSelect
 
-async function loadContact(orgId: string, contactId: string): Promise<ContactRec> {
-  const [c] = await db
+async function loadContact(orgId: string, contactId: string, conn: Pick<typeof db, "select"> = db): Promise<ContactRec> {
+  const [c] = await conn
     .select()
     .from(contact)
     .where(and(eq(contact.id, contactId), eq(contact.organizationId, orgId)))
@@ -110,9 +110,9 @@ async function assertClient(orgId: string, clientId: string): Promise<{ id: stri
   return c
 }
 
-async function loadLinkRows(contactIds: readonly string[]): Promise<(LinkRow & { contactId: string })[]> {
+async function loadLinkRows(contactIds: readonly string[], conn: Pick<typeof db, "select"> = db): Promise<(LinkRow & { contactId: string })[]> {
   if (contactIds.length === 0) return []
-  return db
+  return conn
     .select({
       id: contactCompanyLink.id,
       contactId: contactCompanyLink.contactId,
@@ -132,10 +132,10 @@ async function loadLinkRows(contactIds: readonly string[]): Promise<(LinkRow & {
     .where(inArray(contactCompanyLink.contactId, [...contactIds]))
 }
 
-async function clientNames(ids: Iterable<string>): Promise<Map<string, { name: string; status: string }>> {
+async function clientNames(ids: Iterable<string>, conn: Pick<typeof db, "select"> = db): Promise<Map<string, { name: string; status: string }>> {
   const list = [...new Set([...ids].filter(Boolean))]
   if (list.length === 0) return new Map()
-  const rows = await db.select({ id: client.id, name: client.name, status: client.status }).from(client).where(inArray(client.id, list))
+  const rows = await conn.select({ id: client.id, name: client.name, status: client.status }).from(client).where(inArray(client.id, list))
   return new Map(rows.map((r) => [r.id, { name: r.name, status: r.status }]))
 }
 
@@ -315,6 +315,8 @@ async function listProposals(orgId: string, by: { contactId?: string; clientId?:
     .filter((r) => cName.get(r.contactId)?.status !== "deleted")
     .map((r) => {
       const ev = (r.evidence ?? {}) as { sourceItemIds?: string[]; quote?: string | null }
+      const dest = r.toClientId ? names.get(r.toClientId) : undefined
+      const unavailable = r.status === "pending" && (!dest || ["deleted", "blocked"].includes(dest.status))
       return {
         id: r.id,
         contactId: r.contactId,
@@ -323,9 +325,9 @@ async function listProposals(orgId: string, by: { contactId?: string; clientId?:
         candidateContactName: r.candidateContactId ? (cName.get(r.candidateContactId)?.name ?? null) : null,
         fromClientId: r.fromClientId,
         fromClientName: r.fromClientId ? (names.get(r.fromClientId)?.name ?? null) : null,
-        toClientId: r.toClientId,
-        toClientName: r.toClientId ? (names.get(r.toClientId)?.name ?? null) : null,
-        toCompanyName: r.toCompanyName,
+        toClientId: unavailable ? null : r.toClientId,
+        toClientName: unavailable ? null : dest?.name ?? null,
+        toCompanyName: r.toCompanyName ?? (unavailable ? dest?.name ?? null : null),
         newAddressKind: isAddressKind(r.newAddressKind) ? r.newAddressKind : null,
         newAddress: r.newAddress,
         kind: r.kind as ProposalKind,
@@ -699,126 +701,142 @@ export async function decideProposal(
   body: ProposalDecisionBody,
   userId: string,
 ): Promise<{ contactId: string }> {
-  const [p] = await db
-    .select()
-    .from(contactLinkProposal)
-    .where(and(eq(contactLinkProposal.id, proposalId), eq(contactLinkProposal.organizationId, orgId)))
-  if (!p) throw new ContactLinkError("not_found", "Предложение не найдено")
-  if (p.status !== "pending") throw new ContactLinkError("invalid", "Предложение уже решено")
-  if (body.leaveOnly && p.toClientId) {
-    throw new ContactLinkError("invalid", "Для перехода уже найдена компания. Обновите предложение и проверьте его.")
-  }
-  const now = new Date()
+  const { p, move } = await db.transaction(async (tx) => {
+    const [p] = await tx
+      .select()
+      .from(contactLinkProposal)
+      .where(and(eq(contactLinkProposal.id, proposalId), eq(contactLinkProposal.organizationId, orgId))).for("update")
+    if (!p) throw new ContactLinkError("not_found", "Предложение не найдено")
+    if (p.status !== "pending") throw new ContactLinkError("invalid", "Предложение уже решено")
+    const now = new Date()
 
-  if (body.decision === "snooze") {
-    await db
-      .update(contactLinkProposal)
-      .set({ snoozedUntil: new Date(now.getTime() + PROPOSAL_SNOOZE_DAYS * 86_400_000) })
-      .where(eq(contactLinkProposal.id, p.id))
-    return { contactId: p.contactId }
-  }
-  const decided = { status: "accepted", decision: body.decision, decidedByUserId: userId, decidedAt: now, snoozedUntil: null }
-  const { resolveNotifications } = await import("@/server/notifications/engine")
-  await resolveNotifications(orgId, `contact.link_proposal:${p.id}`)
-  if (body.decision === "other_person") {
-    await db.batch(
-      asBatch([
-        db.update(contactLinkProposal).set({ ...decided, status: "rejected" }).where(eq(contactLinkProposal.id, p.id)),
-        eventRow(orgId, p.contactId, "proposal_decided", { proposalId: p.id, decision: "other_person", decisionLabel: DECISION_LABELS.other_person }, userId),
-      ]),
-    )
-    return { contactId: p.contactId }
-  }
-  if (body.decision !== "moved" && body.decision !== "both") throw new ContactLinkError("invalid", "Неизвестное решение")
+    if (body.decision === "snooze") {
+      await tx
+        .update(contactLinkProposal)
+        .set({ snoozedUntil: new Date(now.getTime() + PROPOSAL_SNOOZE_DAYS * 86_400_000) })
+        .where(eq(contactLinkProposal.id, p.id))
+      return { p, move: null }
+    }
+    const decided = { status: "accepted", decision: body.decision, decidedByUserId: userId, decidedAt: now, snoozedUntil: null }
+    if (body.decision === "other_person") {
+      await tx.update(contactLinkProposal).set({ ...decided, status: "rejected" }).where(eq(contactLinkProposal.id, p.id))
+      await tx.execute(eventRow(orgId, p.contactId, "proposal_decided", { proposalId: p.id, decision: "other_person", decisionLabel: DECISION_LABELS.other_person }, userId))
+      return { p, move: null }
+    }
+    if (body.decision !== "moved" && body.decision !== "both") throw new ContactLinkError("invalid", "Неизвестное решение")
 
-  // «Создать компанию Y»: Y unknown → a new client (status initial).
-  let toClientId = p.toClientId
-  if (!toClientId && body.createCompanyName?.trim()) {
-    const name = body.createCompanyName.trim()
-    const domain = p.newAddress && p.newAddressKind === "email" ? extractEmailDomain(p.newAddress) : ""
-    toClientId = await db.transaction(async (tx) => {
+    const evidenceIds = (p.evidence as { sourceItemIds?: string[] } | null)?.sourceItemIds ?? []
+    const evidenceRows = evidenceIds.length ? await tx.select({ id: sourceItem.id }).from(sourceItem)
+      .where(and(eq(sourceItem.organizationId, orgId), inArray(sourceItem.id, evidenceIds))).for("key share") : []
+    const evidenceItemId = evidenceIds.find((id) => evidenceRows.some((row) => row.id === id)) ?? null
+    if (evidenceIds.length && !evidenceItemId) {
+      throw new ContactLinkError("invalid", "Исходное письмо удалено. Повторно просканируйте письмо и обновите предложение.")
+    }
+    const [target] = p.toClientId ? await tx.select({ id: client.id }).from(client)
+      .where(and(eq(client.id, p.toClientId), eq(client.organizationId, orgId), notInArray(client.status, ["deleted", "blocked"]))).for("share") : []
+    let toClientId: string | null = target?.id ?? null
+    if (body.leaveOnly && toClientId) throw new ContactLinkError("invalid", "Для перехода уже найдена компания. Обновите предложение и проверьте его.")
+    if (p.toClientId && !target && !body.leaveOnly && !body.createCompanyName?.trim()) {
+      throw new ContactLinkError("invalid", "Новая компания недоступна. Повторно просканируйте письмо и обновите предложение.")
+    }
+    if (!toClientId && body.createCompanyName?.trim()) {
+      const name = body.createCompanyName.trim()
+      const domain = p.newAddress && p.newAddressKind === "email" ? extractEmailDomain(p.newAddress) : ""
       if (domain && !isFreemailDomain(domain)) {
         await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${orgId + ":" + domain}, 0))`)
         const companies = await tx.select({ id: client.id, webUrl: client.webUrl }).from(client)
           .where(and(eq(client.organizationId, orgId), notInArray(client.status, ["deleted", "blocked"])))
         const matches = companies.filter((c) => c.webUrl && extractWebsiteDomain(c.webUrl) === domain)
-        if (matches.length === 1) return matches[0].id
+        if (matches.length === 1) toClientId = matches[0].id
       }
-      const id = randomUUID()
-      await tx.insert(client).values({
-        id, name, webUrl: domain && !isFreemailDomain(domain) ? `https://${domain}` : null,
-        status: "initial", userId, responsibleUserId: userId, organizationId: orgId,
-      })
-      return id
+      if (!toClientId) {
+        const id = randomUUID()
+        await tx.insert(client).values({
+          id, name, webUrl: domain && !isFreemailDomain(domain) ? `https://${domain}` : null,
+          status: "initial", userId, responsibleUserId: userId, organizationId: orgId,
+        })
+        toClientId = id
+      }
+    }
+    if (body.decision === "both" && !toClientId) throw new ContactLinkError("invalid", "Не указана вторая компания")
+
+    const c = await loadContact(orgId, p.contactId, tx)
+    const links = effectiveLinks(c, await loadLinkRows([c.id], tx))
+    const names = await clientNames([...links.map((l) => l.clientId), toClientId ?? "", p.fromClientId ?? ""], tx)
+    const at = (p.evidenceAt ?? now).toISOString()
+    const ops = planDecision({
+      links,
+      decision: body.decision,
+      fromClientId: p.fromClientId,
+      toClientId,
+      relation: isLinkRelation(body.relation) ? body.relation : null,
+      primaryClientId: body.primaryClientId ?? null,
+      at,
+      toName: toClientId ? (names.get(toClientId)?.name ?? null) : null,
     })
-  }
-  if (body.decision === "both" && !toClientId) throw new ContactLinkError("invalid", "Не указана вторая компания")
+    const ctx: OpCtx = { orgId, contact: c, links, userId, source: "proposal", evidenceItemId }
+    const stmts = opsToStatements(ctx, ops, names)
 
-  const c = await loadContact(orgId, p.contactId)
-  const links = effectiveLinks(c, await loadLinkRows([c.id]))
-  const names = await clientNames([...links.map((l) => l.clientId), toClientId ?? "", p.fromClientId ?? ""])
-  const at = (p.evidenceAt ?? now).toISOString()
-  const ops = planDecision({
-    links,
-    decision: body.decision,
-    fromClientId: p.fromClientId,
-    toClientId,
-    relation: isLinkRelation(body.relation) ? body.relation : null,
-    primaryClientId: body.primaryClientId ?? null,
-    at,
-    toName: toClientId ? (names.get(toClientId)?.name ?? null) : null,
-  })
-  const evidenceItemId = ((p.evidence as { sourceItemIds?: string[] })?.sourceItemIds ?? [])[0] ?? null
-  const ctx: OpCtx = { orgId, contact: c, links, userId, source: "proposal", evidenceItemId }
-  const stmts = opsToStatements(ctx, ops, names)
-
-  // Addresses: the new address → active at Y; on «moved» the X addresses → old,
-  // and a new email becomes the contact's primary email.
-  const newKind = isAddressKind(p.newAddressKind) ? p.newAddressKind : null
-  if (body.decision === "moved" && p.fromClientId) {
+    // Addresses: the new address → active at Y; on «moved» the X addresses → old,
+    // and a new email becomes the contact's primary email.
+    const newKind = isAddressKind(p.newAddressKind) ? p.newAddressKind : null
+    if (body.decision === "moved" && p.fromClientId) {
+      stmts.push(
+        db
+          .update(contactAddress)
+          .set({ status: "old" })
+          .where(and(eq(contactAddress.contactId, c.id), eq(contactAddress.clientId, p.fromClientId))),
+      )
+    }
+    if (newKind === "email" && p.newAddress && body.decision === "moved" && c.email && c.email.toLowerCase() !== p.newAddress) {
+      stmts.push(
+        db
+          .insert(contactAddress)
+          .values({ id: randomUUID(), organizationId: orgId, contactId: c.id, kind: "email", value: c.email.toLowerCase(), status: "old", clientId: p.fromClientId, source: "proposal", lastSeenAt: now })
+          .onConflictDoUpdate({ target: [contactAddress.contactId, contactAddress.kind, contactAddress.value], set: { status: "old" } }),
+      )
+    }
+    if (newKind === "email" && p.newAddress && body.decision === "moved" && c.email !== p.newAddress) {
+      stmts.push(db.update(contact).set({ email: p.newAddress }).where(eq(contact.id, c.id)))
+    }
+    if (newKind && p.newAddress && !p.candidateContactId) {
+      stmts.push(
+        db
+          .insert(contactAddress)
+          .values({ id: randomUUID(), organizationId: orgId, contactId: c.id, kind: newKind, value: p.newAddress, clientId: toClientId, source: "proposal", firstSeenAt: p.evidenceAt ?? now })
+          .onConflictDoUpdate({ target: [contactAddress.contactId, contactAddress.kind, contactAddress.value], set: { status: "active", clientId: toClientId } }),
+      )
+    }
+    stmts.push(db.update(contactLinkProposal).set({ ...decided, toClientId }).where(eq(contactLinkProposal.id, p.id)))
+    stmts.push(
+      eventRow(orgId, c.id, "proposal_decided", { proposalId: p.id, decision: body.decision, decisionLabel: DECISION_LABELS[body.decision], toClientId }, userId),
+    )
+    // Other pending proposals of this contact about the same move are superseded.
     stmts.push(
       db
-        .update(contactAddress)
-        .set({ status: "old" })
-        .where(and(eq(contactAddress.contactId, c.id), eq(contactAddress.clientId, p.fromClientId))),
-    )
-  }
-  if (newKind === "email" && p.newAddress && body.decision === "moved" && c.email && c.email.toLowerCase() !== p.newAddress) {
-    stmts.push(
-      db
-        .insert(contactAddress)
-        .values({ id: randomUUID(), organizationId: orgId, contactId: c.id, kind: "email", value: c.email.toLowerCase(), status: "old", clientId: p.fromClientId, source: "proposal", lastSeenAt: now })
-        .onConflictDoUpdate({ target: [contactAddress.contactId, contactAddress.kind, contactAddress.value], set: { status: "old" } }),
-    )
-    stmts.push(db.update(contact).set({ email: p.newAddress }).where(eq(contact.id, c.id)))
-  } else if (newKind && p.newAddress && !p.candidateContactId) {
-    stmts.push(
-      db
-        .insert(contactAddress)
-        .values({ id: randomUUID(), organizationId: orgId, contactId: c.id, kind: newKind, value: p.newAddress, clientId: toClientId, source: "proposal", firstSeenAt: p.evidenceAt ?? now })
-        .onConflictDoUpdate({ target: [contactAddress.contactId, contactAddress.kind, contactAddress.value], set: { status: "active", clientId: toClientId } }),
-    )
-  }
-  stmts.push(db.update(contactLinkProposal).set({ ...decided, toClientId }).where(eq(contactLinkProposal.id, p.id)))
-  stmts.push(
-    eventRow(orgId, c.id, "proposal_decided", { proposalId: p.id, decision: body.decision, decisionLabel: DECISION_LABELS[body.decision], toClientId }, userId),
-  )
-  // Other pending proposals of this contact about the same move are superseded.
-  stmts.push(
-    db
-      .update(contactLinkProposal)
-      .set({ status: "superseded" })
-      .where(
-        and(
-          eq(contactLinkProposal.contactId, c.id),
-          eq(contactLinkProposal.status, "pending"),
-          ne(contactLinkProposal.id, p.id),
-          toClientId ? eq(contactLinkProposal.toClientId, toClientId) : isNull(contactLinkProposal.toClientId),
+        .update(contactLinkProposal)
+        .set({ status: "superseded" })
+        .where(
+          and(
+            eq(contactLinkProposal.contactId, c.id),
+            eq(contactLinkProposal.status, "pending"),
+            ne(contactLinkProposal.id, p.id),
+            toClientId ? eq(contactLinkProposal.toClientId, toClientId) : isNull(contactLinkProposal.toClientId),
+          ),
         ),
-      ),
-  )
-  await db.batch(asBatch(stmts))
-
+    )
+    for (const statement of stmts) {
+      if (!isSQLWrapper(statement)) throw new Error("Invalid contact decision statement")
+      await tx.execute(statement)
+    }
+    return { p, move: { c, toClientId, names } }
+  })
+  if (body.decision !== "snooze") {
+    const { resolveNotifications } = await import("@/server/notifications/engine")
+    await resolveNotifications(orgId, `contact.link_proposal:${p.id}`)
+  }
+  if (!move) return { contactId: p.contactId }
+  const { c, toClientId, names } = move
   // A second record of the same person → merged into the known contact.
   if (p.candidateContactId && p.candidateContactId !== c.id) {
     await mergeContacts(orgId, c.id, p.candidateContactId, userId)
@@ -1146,12 +1164,12 @@ async function loadRuleIndex(orgId: string): Promise<RuleIndex> {
       const e = p.email.trim().toLowerCase()
       add(idx.contactsByEmail, e, p.id)
       const d = extractEmailDomain(e)
-      if (d && !isFreemailDomain(d) && p.clientId) add(idx.clientsByDomain, d, p.clientId)
+      if (d && !isFreemailDomain(d) && p.clientId && idx.clientNames.has(p.clientId)) add(idx.clientsByDomain, d, p.clientId)
     }
     for (const a of extra.addressesByContact.get(p.id) ?? []) {
       if (a.kind !== "email") continue
       add(idx.contactsByEmail, a.value, p.id)
-      if (a.clientId) {
+      if (a.clientId && idx.clientNames.has(a.clientId)) {
         idx.addressClient.set(a.value, a.clientId)
         const domain = extractEmailDomain(a.value)
         if (!isFreemailDomain(domain)) add(idx.clientsByDomain, domain, a.clientId)
@@ -1324,7 +1342,29 @@ async function storeProposals(orgId: string, drafts: readonly ProposalDraft[], i
     evidenceAt: at,
     pairKey: d.pairKey,
   }))
-  const inserted = await db.insert(contactLinkProposal).values(rows).onConflictDoNothing().returning({ id: contactLinkProposal.id })
+  const inserted = await db.insert(contactLinkProposal).values(rows).onConflictDoNothing().returning({ id: contactLinkProposal.id, pairKey: contactLinkProposal.pairKey })
+  const created = new Set(inserted.map((r) => r.pairKey))
+  for (const row of rows) {
+    if (created.has(row.pairKey) || row.kind !== "moved") continue
+    const pending = and(eq(contactLinkProposal.organizationId, orgId), eq(contactLinkProposal.pairKey, row.pairKey),
+      eq(contactLinkProposal.status, "pending"), eq(contactLinkProposal.kind, "moved"))
+    const liveCompany = (id: string | typeof contactLinkProposal.toClientId) =>
+      sql`exists (select 1 from ${client} where ${client.id} = ${id} and ${client.organizationId} = ${orgId} and ${client.status} not in ('deleted', 'blocked'))`
+    if (itemId) {
+      // A replacement source item has a different id after a source reset.
+      await db.update(contactLinkProposal).set({
+        evidence: row.evidence,
+        evidenceAt: sql`(select coalesce(${sourceItem.sourceCreatedAt}, ${sourceItem.createdAt}) from ${sourceItem} where ${sourceItem.id} = ${itemId})`,
+      }).where(and(pending,
+        sql`exists (select 1 from ${sourceItem} where ${sourceItem.id} = ${itemId} and ${sourceItem.organizationId} = ${orgId})`,
+        sql`not exists (select 1 from ${sourceItem} where ${sourceItem.organizationId} = ${orgId}
+          and ${sourceItem.id} in (select jsonb_array_elements_text(${contactLinkProposal.evidence}->'sourceItemIds')))`))
+    }
+    if (row.toClientId) {
+      await db.update(contactLinkProposal).set({ toClientId: row.toClientId, toCompanyName: null })
+        .where(and(pending, liveCompany(row.toClientId), sql`not ${liveCompany(contactLinkProposal.toClientId)}`))
+    }
+  }
   if (inserted.length > 0) await notifyProposals(orgId, inserted.map((r) => r.id))
   return inserted.length
 }
@@ -1394,11 +1434,6 @@ export async function proposeFromDiscovery(
     const pairKey = `addr:${e.contactId}:email:${d.newAddress}`
     const inserted = await storeProposals(orgId, [{ ...d, pairKey }], e.sampleItemId, new Date())
     n += inserted
-    if (!inserted && e.toClientId) {
-      await db.update(contactLinkProposal).set({ toClientId: e.toClientId, toCompanyName: null })
-        .where(and(eq(contactLinkProposal.organizationId, orgId), eq(contactLinkProposal.pairKey, pairKey),
-          eq(contactLinkProposal.status, "pending"), eq(contactLinkProposal.kind, "moved"), isNull(contactLinkProposal.toClientId)))
-    }
   }
   return n
 }

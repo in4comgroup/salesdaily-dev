@@ -860,12 +860,14 @@ export async function previewDiscoveryForOrg(
     // Collect the distinct non-freemail participant domains across this
     // candidate's rows.
     const businessDomains = new Set<string>()
+    let unambiguousDomainEvidence = false
     let labelMatchUrl: string | null = null
     for (const rowId of b.sourceItemIds) {
       for (const p of participantsByRow.get(rowId) ?? []) {
         const domain = extractEmailDomain(p.email)
         if (!domain || isFreemailDomain(domain)) continue
         businessDomains.add(domain)
+        if (rowCompanyKeys.get(rowId)?.size === 1) unambiguousDomainEvidence = true
         const label = secondLevelLabel(domain)
         if (!labelMatchUrl && label && canonicalKey(companyMatchKey(label)) === b.normalisedKey) {
           labelMatchUrl = `https://${domain}`
@@ -894,6 +896,7 @@ export async function previewDiscoveryForOrg(
     // 3. Sole business domain — not one an existing company already owns.
     if (
       !inferredWebUrl &&
+      unambiguousDomainEvidence &&
       businessDomains.size === 1 &&
       !existingClientDomains.has(Array.from(businessDomains)[0])
     ) {
